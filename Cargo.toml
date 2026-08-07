@@ -1,0 +1,9 @@
+[package]
+name = "nile-stand"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpio-cdev = "0.6.0"
+nile-common = { path = "../nile-common" }
+spidev = "0.7.1"
