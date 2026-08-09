@@ -107,6 +107,62 @@ pub struct Config {
     reg3: ConfigRegister3,
 }
 
+/// Options struct for creating configs for the ADS 1220. See the documentation for the individual
+/// config registers and types of the fields in this struct for more info.
+#[derive(Default)]
+pub struct ConfigOptions {
+    mux: Mux,
+    gain: Gain,
+    bypass_pga: bool,
+
+    mode_and_rate: OperatingModeAndRate,
+    conversion_mode: ConversionMode,
+    enable_temp_sensor: bool,
+    current_sources_on: bool,
+
+    voltage_ref: VoltageReference,
+    filter: FilterConfig,
+    switch: PowerSwitchConfig,
+    idac: IdacCurrentSetting,
+
+    idac1_routing: IdacRouting,
+    idac2_routing: IdacRouting,
+    drdy_mode: DataReadyMode,
+}
+
+impl From<ConfigOptions> for Config {
+    fn from(value: ConfigOptions) -> Self {
+        let ConfigOptions {
+            mux,
+            gain,
+            bypass_pga,
+            mode_and_rate,
+            conversion_mode,
+            enable_temp_sensor,
+            current_sources_on,
+            voltage_ref,
+            filter,
+            switch,
+            idac,
+            idac1_routing,
+            idac2_routing,
+            drdy_mode,
+        } = value;
+
+        Config {
+            reg0: ConfigRegister0::new(mux, gain, bypass_pga),
+            reg1: ConfigRegister1::new(
+                mode_and_rate,
+                conversion_mode,
+                enable_temp_sensor,
+                current_sources_on,
+            ),
+            reg2: ConfigRegister2::new(voltage_ref, filter, switch, idac),
+            reg3: ConfigRegister3::new(idac1_routing, idac2_routing, drdy_mode),
+        }
+    }
+}
+
 // The reset for all config registers is 0x00, so the basic derived instances of `Default` is
 // sufficiant for them.
 
