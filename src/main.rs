@@ -1,3 +1,5 @@
+#![feature(try_trait_v2)]
+
 use nile_common::{
     critical, error,
     log::{self, TerminalTarget},
@@ -11,6 +13,7 @@ use std::{process::exit, sync, thread, time::Duration};
 
 mod chip_select;
 mod drivers;
+mod sensor;
 
 const TAG: &'static str = "Stand";
 

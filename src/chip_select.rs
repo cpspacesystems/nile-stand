@@ -1,3 +1,5 @@
+#![cfg(not(feature = "sim"))]
+
 use std::{
     error::Error,
     fmt::Display,

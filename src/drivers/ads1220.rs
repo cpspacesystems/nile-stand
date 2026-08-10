@@ -3,6 +3,8 @@
 //!
 //! [`Spidev`]: Spidev
 
+#![cfg(not(feature = "sim"))]
+
 use spidev::{Spidev, SpidevTransfer};
 use std::{
     fmt::Debug,
