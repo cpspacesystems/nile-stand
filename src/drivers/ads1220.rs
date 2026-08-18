@@ -1,40 +1,107 @@
-//! Driver for the Texas Instruments ADS1220 ADC. Implemented as loose functions which take an
-//! exclusive reference to an [`Spidev`], which is assumed to have selected an ADS1220 device.
+//! Driver for the Texas Instruments ADS1220 ADC.
+//!
+//! The low-level driver is implemented as loose functions which take an exclusive reference to an
+//! [`Spidev`], which is assumed to have selected an ADS1220 device.
 //!
 //! [`Spidev`]: Spidev
 
 #![cfg(not(feature = "sim"))]
 
-use spidev::{Spidev, SpidevTransfer};
-use std::{
-    fmt::Debug,
-    io::{self, Write},
-};
+use crate::chip_select::{SpiChipSelect, SpiDevice, SpiDeviceHandle, SpiError};
+use spidev::SpidevTransfer;
+use std::fmt::Debug;
 
-pub fn reset(spi: &mut Spidev) -> io::Result<()> {
-    spi.write_all(&[Ads1220Command::Reset as _])
+#[derive(Copy, Clone)]
+pub struct Ads1220<'spi> {
+    bus: &'spi SpiChipSelect,
+    handle: SpiDeviceHandle,
+    scale: f32,
+    zero: f32,
+    range: f32,
 }
 
-pub fn start(spi: &mut Spidev) -> io::Result<()> {
-    spi.write_all(&[Ads1220Command::StartSync as _])
+impl<'spi> Ads1220<'spi> {
+    /// "Open" an ADS 1220 on the given [`SpiChipSelect`] and [`SpiDeviceHandle`] and write the
+    /// given [`Config`] to it.
+    ///
+    /// [`SpiChipSelect`]: SpiChipSelect
+    /// [`SpiDeviceHandle`]: SpiDeviceHandle
+    /// [`Config`]: Config
+    pub fn open(
+        bus: &'spi SpiChipSelect,
+        handle: SpiDeviceHandle,
+        config: Config,
+    ) -> Result<Self, SpiError> {
+        let mut device = bus.select_cs_pin(handle)?;
+        let range = config.reg0.full_scale_range();
+        device.make_transfer(&mut [SpidevTransfer::write(&configure(config))])?;
+
+        Ok(Self {
+            bus,
+            handle,
+            scale: 1f32,
+            zero: 0f32,
+            range,
+        })
+    }
+
+    pub fn handle(&self) -> SpiDeviceHandle {
+        self.handle
+    }
+
+    /// Replace the "zero" value. This is used when calling [`Ads1220::get`] to set what _voltage_
+    /// represents zero real world units.
+    ///
+    /// [`Ads1220::get`]: Ads1220::get
+    pub fn with_zero(mut self, zero: f32) -> Self {
+        self.zero = zero;
+        self
+    }
+
+    /// Replace the "scale" value. This is used when calling [`Ads1220::get`] to set what real world
+    /// quantity represents one volt, e.g. `30 PSI/V`.
+    ///
+    /// [`Ads1220::get`]: Ads1220::get
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Get a reading from the ADS 1220. The resulting data is a signed 24 bit integer, placed in
+    /// the upper 3 bytes of a 32 bit integer.
+    pub fn get_raw(&self) -> Result<i32, SpiError> {
+        let mut device = self.bus.select_cs_pin(self.handle)?;
+        read_data(&mut device)
+    }
+
+    /// Get the current voltage read by the ADS 1220.
+    pub fn get_voltage(&self) -> Result<f32, SpiError> {
+        Ok((self.get_raw()? as f32 / i32::MAX as f32) * self.range)
+    }
+
+    /// Get the current real world unit value measured by the ADS 1220. This value is calculated as
+    /// `(voltage - zero) * scale`. The `zero` and `scale` variables may be set using the
+    /// [`Ads1220::with_zero`] and [`Ads1220::with_scale`] functions.
+    ///
+    /// [`Ads1220::with_zero`]: Ads1220::with_zero
+    /// [`Ads1220::with_scale`]: Ads1220::with_scale
+    pub fn get(&self) -> Result<f32, SpiError> {
+        Ok((self.get_voltage()? - self.zero) * self.scale)
+    }
 }
 
-pub fn power_down(spi: &mut Spidev) -> io::Result<()> {
-    spi.write_all(&[Ads1220Command::PowerDown as _])
-}
+// Low-level driver:
 
-pub fn configure(spi: &mut Spidev, config: Config) -> io::Result<()> {
-    let command = [
+/// Create a sequence of bytes that, when written to the ADS 1220 over SPI, will configure it with
+/// the given config options.
+pub fn configure(config: Config) -> [u8; 5] {
+    [
         (Ads1220Command::WriteRegisters as u8) | (0 << 2) | (4 - 1),
         config.reg0.0,
         config.reg1.0,
         config.reg2.0,
         config.reg3.0,
-    ];
-
-    let mut transfers = [SpidevTransfer::write(&command)];
-
-    spi.transfer_multiple(&mut transfers)
+    ]
 }
 
 /// Read a conversion from the [`Ads1220`]. The returned value is a signed 32-bit integer, but
@@ -43,7 +110,7 @@ pub fn configure(spi: &mut Spidev, config: Config) -> io::Result<()> {
 /// clear.
 ///
 /// [`Ads1220`]: Ads1220
-pub fn read_data(spi: &mut Spidev) -> io::Result<i32> {
+pub fn read_data(spi: &mut SpiDevice) -> Result<i32, SpiError> {
     let mut buf = [0u8; 3];
 
     {
@@ -52,7 +119,7 @@ pub fn read_data(spi: &mut Spidev) -> io::Result<i32> {
             SpidevTransfer::read(&mut buf),
         ];
 
-        spi.transfer_multiple(&mut transfers)?;
+        spi.make_transfer(&mut transfers)?;
     }
 
     Ok(i32::from_be_bytes([buf[0], buf[1], buf[2], 0]))
@@ -101,7 +168,7 @@ enum Ads1220Command {
 
 /// A full configuration for the ADS 1220. Default value is meaningful and corrosponds to the
 /// default/reset values of the ADS 1220 as per its data sheet.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct Config {
     reg0: ConfigRegister0,
     reg1: ConfigRegister1,
@@ -111,25 +178,25 @@ pub struct Config {
 
 /// Options struct for creating configs for the ADS 1220. See the documentation for the individual
 /// config registers and types of the fields in this struct for more info.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct ConfigOptions {
-    mux: Mux,
-    gain: Gain,
-    bypass_pga: bool,
+    pub mux: Mux,
+    pub gain: Gain,
+    pub bypass_pga: bool,
 
-    mode_and_rate: OperatingModeAndRate,
-    conversion_mode: ConversionMode,
-    enable_temp_sensor: bool,
-    current_sources_on: bool,
+    pub mode_and_rate: OperatingModeAndRate,
+    pub conversion_mode: ConversionMode,
+    pub enable_temp_sensor: bool,
+    pub current_sources_on: bool,
 
-    voltage_ref: VoltageReference,
-    filter: FilterConfig,
-    switch: PowerSwitchConfig,
-    idac: IdacCurrentSetting,
+    pub voltage_ref: VoltageReference,
+    pub filter: FilterConfig,
+    pub switch: PowerSwitchConfig,
+    pub idac: IdacCurrentSetting,
 
-    idac1_routing: IdacRouting,
-    idac2_routing: IdacRouting,
-    drdy_mode: DataReadyMode,
+    pub idac1_routing: IdacRouting,
+    pub idac2_routing: IdacRouting,
+    pub drdy_mode: DataReadyMode,
 }
 
 impl From<ConfigOptions> for Config {
@@ -194,6 +261,13 @@ impl ConfigRegister0 {
     /// [`Gain`]: Gain
     fn new(mux: Mux, gain: Gain, bypass_pga: bool) -> Self {
         Self((mux as u8) << 4 | (gain as u8) << 1 | bypass_pga as u8)
+    }
+
+    /// Calculate the full-scale range for this config. This is the maximum deviation from zero
+    /// volts that the ADS 1220 can measure with the config.
+    fn full_scale_range(&self) -> f32 {
+        let gain = (self.0 >> 1) & 0b111;
+        2f32.powi(gain as _)
     }
 }
 
@@ -260,7 +334,7 @@ impl ConfigRegister3 {
 /// corrospond two are determined by the selected value of this enum which corrolates to the "MUX"
 /// bits of the first configuration register.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum Mux {
     /// Differential measurement comparing AIN0 to AIN1.
     #[default]
@@ -317,7 +391,7 @@ pub enum Mux {
 
 /// Set the device gain. Gains above 4 require the use of the PGA.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum Gain {
     #[default]
     Gain1 = 0b000,
@@ -332,6 +406,7 @@ pub enum Gain {
 
 /// Simultaniously set the operating mode and rate, the operating mode determines what exactly the
 /// rate bits mean, so the options are tied together here.
+#[derive(Clone, Copy)]
 pub enum OperatingModeAndRate {
     /// Normal-mode, 256-kHz modulator clock.
     NormalMode(NormalModeRate),
@@ -361,7 +436,7 @@ impl Default for OperatingModeAndRate {
 
 /// Available rates in normal mode, `RateN` means N samples per second.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum NormalModeRate {
     #[default]
     Rate20 = 0b000,
@@ -375,7 +450,7 @@ pub enum NormalModeRate {
 
 /// Available rates in duty-cycle mode, `RateN` means N samples per second.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum DutyCycleRate {
     #[default]
     Rate5 = 0b000,
@@ -389,7 +464,7 @@ pub enum DutyCycleRate {
 
 /// Available rates in turbo mode, `RateN` means N samples per second.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum TurboModeRate {
     #[default]
     Rate40 = 0b000,
@@ -403,7 +478,7 @@ pub enum TurboModeRate {
 
 /// Conversion modes.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum ConversionMode {
     #[default]
     SingleShot = 0,
@@ -412,7 +487,7 @@ pub enum ConversionMode {
 
 /// Choose what source is used as reference for conversion.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum VoltageReference {
     /// Use the internal 2.048V reference.
     #[default]
@@ -434,7 +509,7 @@ pub enum VoltageReference {
 ///
 /// [`FilterConfig::NoRejection`]: FilterConfig::NoRejection
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum FilterConfig {
     /// Perform no filtering.
     #[default]
@@ -452,7 +527,7 @@ pub enum FilterConfig {
 
 /// Configure the behaviour of the low-side switch connected between AIN3/REFN1 and AVSS.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum PowerSwitchConfig {
     /// Switch is always open.
     #[default]
@@ -467,7 +542,7 @@ pub enum PowerSwitchConfig {
 
 /// Set the current for both IDAC1 and IDAC2 excitation current sources. `SourceN` means N µA.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum IdacCurrentSetting {
     #[default]
     SourceOff = 0b000,
@@ -482,7 +557,7 @@ pub enum IdacCurrentSetting {
 
 /// Routing for either IDAC1 or IDAC2.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum IdacRouting {
     #[default]
     Disabled = 0b000,
@@ -496,7 +571,7 @@ pub enum IdacRouting {
 
 /// Controls the behavior of the DOUT/DRDY pin when new data is ready.
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum DataReadyMode {
     /// Use only the DRDY pin to indicate when data is ready.
     #[default]

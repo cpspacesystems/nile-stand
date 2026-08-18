@@ -1,14 +1,13 @@
 #![cfg(not(feature = "sim"))]
 
+use gpio_cdev::{Chip, LineHandle, LineRequestFlags};
+use spidev::{Spidev, SpidevTransfer};
 use std::{
     error::Error,
     fmt::Display,
     io,
     sync::{RwLock, RwLockWriteGuard},
 };
-
-use gpio_cdev::{Chip, LineHandle, LineRequestFlags};
-use spidev::{Spidev, SpidevTransfer};
 
 /// Logging tag.
 const TAG: &'static str = "Chip Select";
@@ -27,10 +26,11 @@ const CONSUMER_ID: &'static str = "nile-stand";
 /// guaranteeing that there is only ever one [`SpiDevice`] at a time and that the device associated
 /// with it is in fact the one selected.
 ///
+/// For devices, this struct represents shared ownership of the SPI resources.
+///
 /// [`SpiDevice`]: SpiDevice
 pub struct SpiChipSelect {
-    bus: RwLock<Spidev>,
-    chip: Chip,
+    sync: RwLock<(Spidev, Chip)>,
 }
 
 /// An individual device from an [`SpiChipSelect`]. This struct must be dropped before the same
@@ -40,7 +40,14 @@ pub struct SpiChipSelect {
 /// [`SpiDevice`]: SpiDevice
 pub struct SpiDevice<'dev> {
     cs_pin: LineHandle,
-    wr: RwLockWriteGuard<'dev, Spidev>,
+    wr: RwLockWriteGuard<'dev, (Spidev, Chip)>,
+}
+
+/// Handle to a device on the SPI bus.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct SpiDeviceHandle {
+    /// GPIO offset to the devices CS pin.
+    offset: u32,
 }
 
 // Active low logic constants
@@ -50,32 +57,53 @@ const PIN_INACTIVE: u8 = 1;
 
 impl SpiChipSelect {
     /// Open both the GPIO and SPI devices needed to perform chip selection.
-    pub fn open() -> Result<Self, gpio_cdev::Error> {
-        let bus = RwLock::new(Spidev::open(SPI_DEVICE)?);
+    pub fn open() -> Result<Self, SpiError> {
+        let bus = Spidev::open(SPI_DEVICE)?;
         let chip = Chip::new(GPIO_CHIP)?;
-        Ok(SpiChipSelect { bus, chip })
+
+        Ok(SpiChipSelect {
+            sync: RwLock::new((bus, chip)),
+        })
     }
 
-    /// Attempt to select an SPI device who's CS pin is connected to the GPIO pin at the given
-    /// offset. This function will fail if the SPI bus is already in use by a yet to be dropped
-    /// value returned by a previous call to this function.
-    fn select_cs_pin<'dev>(&'dev mut self, offset: u32) -> Result<SpiDevice<'dev>, SpiError> {
-        let wr = self.bus.try_write().map_err(|_| SpiError::LockFailure)?;
-        let cs_pin = self.chip.get_line(offset)?.request(
+    /// Attempt to select an SPI device at the given [`SpiDeviceHandle`]. This function will block
+    /// if the SPI bus is already in use by a yet to be dropped value returned by a previous call to
+    /// this function.
+    ///
+    /// [`SpiDeviceHandle`]: SpiDeviceHandle
+    pub fn select_cs_pin<'dev>(
+        &'dev self,
+        device: SpiDeviceHandle,
+    ) -> Result<SpiDevice<'dev>, SpiError> {
+        let mut sync = self.sync.write().map_err(|_| SpiError::LockFailure)?;
+        let cs_pin = sync.1.get_line(device.offset)?.request(
             LineRequestFlags::ACTIVE_LOW | LineRequestFlags::OUTPUT,
             PIN_ACTIVE,
             CONSUMER_ID,
         )?;
 
-        Ok(SpiDevice { wr, cs_pin })
+        Ok(SpiDevice { wr: sync, cs_pin })
     }
 }
 
 impl<'dev> SpiDevice<'dev> {
     /// Make a compound transfer in a single system call.
     pub fn make_transfer(&mut self, transfers: &mut [SpidevTransfer]) -> Result<(), SpiError> {
-        self.wr.transfer_multiple(transfers)?;
+        self.wr.0.transfer_multiple(transfers)?;
         Ok(())
+    }
+}
+
+impl SpiDeviceHandle {
+    /// Create a new handle to an SPI device given a GPIO offset.
+    pub const fn new(offset: u32) -> Self {
+        SpiDeviceHandle { offset }
+    }
+}
+
+impl Display for SpiDeviceHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SPI Device @ {}", self.offset)
     }
 }
 
