@@ -5,11 +5,11 @@ use nile_common::{
 };
 use std::{process::exit, sync};
 
-use crate::{chip_select::SpiChipSelect, stand::stand_state_format};
+use crate::{chip_select::SpiChipSelect, sensors::stand_state_format};
 
 mod chip_select;
 mod drivers;
-mod stand;
+mod sensors;
 
 const TAG: &'static str = "Stand";
 
@@ -41,7 +41,7 @@ fn main() {
         }
     };
 
-    let mut sensors = match stand::init_sensors(&spi) {
+    let mut sensors = match sensors::init_sensors(&spi) {
         Ok(s) => s,
         Err(e) => {
             nile_common::critical!(TAG, "Failed to initialize sensors: {}", e);

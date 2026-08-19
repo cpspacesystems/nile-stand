@@ -1,9 +1,8 @@
-use nile_common::stream::raw::{Dec, Declaration, Value};
-
 use crate::{
     chip_select::{SpiChipSelect, SpiDeviceHandle, SpiError},
     drivers::ads1220::{self, Ads1220, ConfigOptions},
 };
+use nile_common::stream::raw::{Dec, Value};
 
 const TAG: &'static str = "Sensors";
 
@@ -180,13 +179,13 @@ fn measure_pressure_transducers<'spi, const N: usize>(
 /// [`StandState`]: StandState
 pub fn stand_state_format() -> Dec {
     Dec::Record(vec![
-        ("Oxodizer Tank Pressure (PSI)".to_string(), Dec::F32),
-        ("Oxodizer Run Pressure (PSI)".to_string(), Dec::F32),
-        ("Oxodizer Engine Pressure (PSI)".to_string(), Dec::F32),
+        ("Oxodizer Tank Pressure (PSIG)".to_string(), Dec::F32),
+        ("Oxodizer Run Pressure (PSIG)".to_string(), Dec::F32),
+        ("Oxodizer Engine Pressure (PSIG)".to_string(), Dec::F32),
         ("Oxodizer Weight (lbs)".to_string(), Dec::F32),
-        ("Fuel Tank Pressure (PSI)".to_string(), Dec::F32),
-        ("Fuel Run Pressure (PSI)".to_string(), Dec::F32),
-        ("Fuel Engine Pressure (PSI)".to_string(), Dec::F32),
+        ("Fuel Tank Pressure (PSIG)".to_string(), Dec::F32),
+        ("Fuel Run Pressure (PSIG)".to_string(), Dec::F32),
+        ("Fuel Engine Pressure (PSIG)".to_string(), Dec::F32),
         ("Fuel Weight (lbs)".to_string(), Dec::F32),
         ("Thrust Weight (lbs)".to_string(), Dec::F32),
     ])
