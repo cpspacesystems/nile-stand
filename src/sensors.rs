@@ -1,32 +1,40 @@
+#[cfg(not(feature = "sim"))]
 use crate::{
-    chip_select::{SpiChipSelect, SpiDeviceHandle, SpiError},
+    chip_select::{SpiChipSelect, SpiError},
     drivers::ads1220::{self, Ads1220, ConfigOptions},
 };
 use nile_common::stream::raw::{Dec, Value};
 
+#[cfg(not(feature = "sim"))]
 const TAG: &'static str = "Sensors";
 
 const COUNT_PT_OX: usize = 3;
 const COUNT_PT_FUEL: usize = 3;
 
-const HANDLE_OX_PT0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_OX_PT1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_OX_PT2: SpiDeviceHandle = SpiDeviceHandle::new(0);
+#[cfg(not(feature = "sim"))]
+mod handles {
+    use crate::chip_select::SpiDeviceHandle;
 
-const HANDLE_OX_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_OX_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_OX_PT0: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_OX_PT1: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_OX_PT2: SpiDeviceHandle = SpiDeviceHandle::new(0);
 
-const HANDLE_FUEL_PT0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_FUEL_PT1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_FUEL_PT2: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_OX_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_OX_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
 
-const HANDLE_FUEL_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_FUEL_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_FUEL_PT0: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_FUEL_PT1: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_FUEL_PT2: SpiDeviceHandle = SpiDeviceHandle::new(0);
 
-const HANDLE_THRUST_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_THRUST_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-const HANDLE_THRUST_LC2: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_FUEL_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_FUEL_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
 
+    pub const HANDLE_THRUST_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_THRUST_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
+    pub const HANDLE_THRUST_LC2: SpiDeviceHandle = SpiDeviceHandle::new(0);
+}
+
+#[cfg(not(feature = "sim"))]
 pub struct Sensors<'spi> {
     oxodizer_pts: [Ads1220<'spi>; COUNT_PT_OX],
     oxodizer_lcs: [Ads1220<'spi>; 2],
@@ -60,7 +68,8 @@ pub struct StandState {
     thrust_weight: f32,
 }
 
-pub fn init_sensors(spi: &SpiChipSelect) -> Result<Sensors, SpiError> {
+#[cfg(not(feature = "sim"))]
+pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, SpiError> {
     let pt_config: ads1220::Config = ads1220::ConfigOptions {
         mux: ads1220::Mux::Compare0ToAVSS,
         gain: ads1220::Gain::Gain1,
@@ -74,15 +83,15 @@ pub fn init_sensors(spi: &SpiChipSelect) -> Result<Sensors, SpiError> {
     .into();
 
     let oxodizer_pts = [
-        Ads1220::open(&spi, HANDLE_OX_PT0, pt_config)?,
-        Ads1220::open(&spi, HANDLE_OX_PT1, pt_config)?,
-        Ads1220::open(&spi, HANDLE_OX_PT2, pt_config)?,
+        Ads1220::open(&spi, handles::HANDLE_OX_PT0, pt_config)?,
+        Ads1220::open(&spi, handles::HANDLE_OX_PT1, pt_config)?,
+        Ads1220::open(&spi, handles::HANDLE_OX_PT2, pt_config)?,
     ];
 
     let fuel_pts = [
-        Ads1220::open(&spi, HANDLE_FUEL_PT0, pt_config)?,
-        Ads1220::open(&spi, HANDLE_FUEL_PT1, pt_config)?,
-        Ads1220::open(&spi, HANDLE_FUEL_PT2, pt_config)?,
+        Ads1220::open(&spi, handles::HANDLE_FUEL_PT0, pt_config)?,
+        Ads1220::open(&spi, handles::HANDLE_FUEL_PT1, pt_config)?,
+        Ads1220::open(&spi, handles::HANDLE_FUEL_PT2, pt_config)?,
     ];
 
     let lc_config: ads1220::Config = ads1220::ConfigOptions {
@@ -98,19 +107,19 @@ pub fn init_sensors(spi: &SpiChipSelect) -> Result<Sensors, SpiError> {
     .into();
 
     let oxodizer_lcs = [
-        Ads1220::open(&spi, HANDLE_OX_LC0, lc_config)?,
-        Ads1220::open(&spi, HANDLE_OX_LC1, lc_config)?,
+        Ads1220::open(&spi, handles::HANDLE_OX_LC0, lc_config)?,
+        Ads1220::open(&spi, handles::HANDLE_OX_LC1, lc_config)?,
     ];
 
     let fuel_lcs = [
-        Ads1220::open(&spi, HANDLE_FUEL_LC0, lc_config)?,
-        Ads1220::open(&spi, HANDLE_FUEL_LC1, lc_config)?,
+        Ads1220::open(&spi, handles::HANDLE_FUEL_LC0, lc_config)?,
+        Ads1220::open(&spi, handles::HANDLE_FUEL_LC1, lc_config)?,
     ];
 
     let thrust_lcs = [
-        Ads1220::open(&spi, HANDLE_THRUST_LC0, lc_config)?,
-        Ads1220::open(&spi, HANDLE_THRUST_LC1, lc_config)?,
-        Ads1220::open(&spi, HANDLE_THRUST_LC2, lc_config)?,
+        Ads1220::open(&spi, handles::HANDLE_THRUST_LC0, lc_config)?,
+        Ads1220::open(&spi, handles::HANDLE_THRUST_LC1, lc_config)?,
+        Ads1220::open(&spi, handles::HANDLE_THRUST_LC2, lc_config)?,
     ];
 
     Ok(Sensors {
@@ -122,6 +131,7 @@ pub fn init_sensors(spi: &SpiChipSelect) -> Result<Sensors, SpiError> {
     })
 }
 
+#[cfg(not(feature = "sim"))]
 impl<'spi> Sensors<'spi> {
     /// Sample all sensors, swallowing and logging error.
     pub fn sample(&mut self) -> StandState {
@@ -137,9 +147,30 @@ impl<'spi> Sensors<'spi> {
     }
 }
 
+/// Spoof semi-random values for the stand.
+#[cfg(feature = "sim")]
+pub fn spoof_sensors() -> StandState {
+    StandState {
+        oxodizer_pressures: [
+            12f32 + rand::random_range(-0.8f32..0.8f32),
+            0f32 + rand::random_range(-0.8f32..0.8f32),
+            0f32 + rand::random_range(-0.8f32..0.8f32),
+        ],
+        oxodizer_weight: 6f32 + rand::random_range(-0.8f32..0.8f32),
+        fuel_pressures: [
+            13f32 + rand::random_range(-0.8f32..0.8f32),
+            0f32 + rand::random_range(-0.8f32..0.8f32),
+            0f32 + rand::random_range(-0.8f32..0.8f32),
+        ],
+        fuel_weight: 4f32 + rand::random_range(-0.8f32..0.8f32),
+        thrust_weight: 0f32 + rand::random_range(-0.8f32..0.8f32),
+    }
+}
+
 /// Performs a "best available" measurement, which tries to compensate for failed sensors. Errors
 /// are swallowed and logged rather that propogated, and then we try to compensate for the
 /// non-available value.
+#[cfg(not(feature = "sim"))]
 fn measure_scale<'spi, const N: usize>(load_cells: &[Ads1220<'spi>; N]) -> f32 {
     let values: [f32; N] = load_cells.map(|lc| match lc.get() {
         Ok(x) => x,
@@ -157,6 +188,7 @@ fn measure_scale<'spi, const N: usize>(load_cells: &[Ads1220<'spi>; N]) -> f32 {
 /// Measure the given pressure transducers, replacing failures with [`f32::NAN`].
 ///
 /// [`f32::NAN`]: f32::NAN
+#[cfg(not(feature = "sim"))]
 fn measure_pressure_transducers<'spi, const N: usize>(
     pressure_transducers: &[Ads1220<'spi>; N],
 ) -> [f32; N] {

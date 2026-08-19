@@ -4,11 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-gpio-cdev = { version = "0.6.0", optional = true}
-spidev = { version = "0.7.1", optional = true}
+gpio-cdev = { version = "0.6.0", optional = true }
+spidev = { version = "0.7.1", optional = true }
 nile-common = { path = "../nile-common" }
+rand = { version = "0.10.2", optional = true }
 
 [features]
 default = ["real"]
 real = ["dep:gpio-cdev", "dep:spidev"]
-sim = []  # if 'sim' is enabled we defer to it rather than 'real'
+sim = ["dep:rand"]  # if 'sim' is enabled we defer to it rather than 'real'

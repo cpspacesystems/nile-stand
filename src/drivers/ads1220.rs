@@ -134,6 +134,7 @@ pub fn read_data(spi: &mut SpiDevice) -> Result<i32, SpiError> {
 /// x = don't care
 #[repr(u8)]
 #[derive(Debug, Eq, PartialEq, PartialOrd, Ord, Clone, Copy)]
+#[allow(dead_code)]
 enum Ads1220Command {
     /// 'RESET' command, 0000 011x.
     ///
@@ -335,6 +336,7 @@ impl ConfigRegister3 {
 /// bits of the first configuration register.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum Mux {
     /// Differential measurement comparing AIN0 to AIN1.
     #[default]
@@ -392,6 +394,7 @@ pub enum Mux {
 /// Set the device gain. Gains above 4 require the use of the PGA.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum Gain {
     #[default]
     Gain1 = 0b000,
@@ -407,6 +410,7 @@ pub enum Gain {
 /// Simultaniously set the operating mode and rate, the operating mode determines what exactly the
 /// rate bits mean, so the options are tied together here.
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub enum OperatingModeAndRate {
     /// Normal-mode, 256-kHz modulator clock.
     NormalMode(NormalModeRate),
@@ -437,6 +441,7 @@ impl Default for OperatingModeAndRate {
 /// Available rates in normal mode, `RateN` means N samples per second.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum NormalModeRate {
     #[default]
     Rate20 = 0b000,
@@ -451,6 +456,7 @@ pub enum NormalModeRate {
 /// Available rates in duty-cycle mode, `RateN` means N samples per second.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum DutyCycleRate {
     #[default]
     Rate5 = 0b000,
@@ -465,6 +471,7 @@ pub enum DutyCycleRate {
 /// Available rates in turbo mode, `RateN` means N samples per second.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum TurboModeRate {
     #[default]
     Rate40 = 0b000,
@@ -479,6 +486,7 @@ pub enum TurboModeRate {
 /// Conversion modes.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum ConversionMode {
     #[default]
     SingleShot = 0,
@@ -488,6 +496,7 @@ pub enum ConversionMode {
 /// Choose what source is used as reference for conversion.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum VoltageReference {
     /// Use the internal 2.048V reference.
     #[default]
@@ -510,6 +519,7 @@ pub enum VoltageReference {
 /// [`FilterConfig::NoRejection`]: FilterConfig::NoRejection
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum FilterConfig {
     /// Perform no filtering.
     #[default]
@@ -528,6 +538,7 @@ pub enum FilterConfig {
 /// Configure the behaviour of the low-side switch connected between AIN3/REFN1 and AVSS.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum PowerSwitchConfig {
     /// Switch is always open.
     #[default]
@@ -543,6 +554,7 @@ pub enum PowerSwitchConfig {
 /// Set the current for both IDAC1 and IDAC2 excitation current sources. `SourceN` means N µA.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum IdacCurrentSetting {
     #[default]
     SourceOff = 0b000,
@@ -558,6 +570,7 @@ pub enum IdacCurrentSetting {
 /// Routing for either IDAC1 or IDAC2.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum IdacRouting {
     #[default]
     Disabled = 0b000,
@@ -572,6 +585,7 @@ pub enum IdacRouting {
 /// Controls the behavior of the DOUT/DRDY pin when new data is ready.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
+#[allow(dead_code)]
 pub enum DataReadyMode {
     /// Use only the DRDY pin to indicate when data is ready.
     #[default]
