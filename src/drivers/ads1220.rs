@@ -1,7 +1,7 @@
 //! Driver for the Texas Instruments ADS1220 ADC.
 //!
-//! The low-level driver is implemented as loose functions which take an exclusive reference to an
-//! [`Spidev`], which is assumed to have selected an ADS1220 device.
+//! The low-level driver is implemented as loose functions which may take an exclusive reference to
+//! an [`Spidev`], which is assumed to have selected an ADS1220 device.
 //!
 //! [`Spidev`]: Spidev
 
