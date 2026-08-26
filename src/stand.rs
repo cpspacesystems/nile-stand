@@ -1,16 +1,19 @@
-use nile_common::stream;
-use std::{process::exit, sync};
-
-#[cfg(not(feature = "sim"))]
-use crate::{
-    chip_select::SpiChipSelect,
-    sensors::{self, stand_state_format},
-};
+use crate::sensors::stand_state_format;
+use nile_common::{stream, time};
+use std::{process::exit, sync, time::Duration};
 
 #[cfg(feature = "sim")]
-use crate::sensors::{spoof_sensors, stand_state_format};
+use crate::sensors::spoof_sensors;
+#[cfg(feature = "sim")]
+use std::thread;
+
+#[cfg(not(feature = "sim"))]
+use crate::{chip_select::SpiChipSelect, sensors};
 
 const TAG: &'static str = "Stand";
+
+/// Period between printing basic info about the sampling.
+const PRINT_PERIOD: Duration = Duration::from_secs(5);
 
 /// Run the stand, differing to the selected cargo feature to determine if we are running a
 /// simulation stand or a real stand.
@@ -34,12 +37,42 @@ fn run_stand_sim(stream_server: &sync::LazyLock<stream::server::StreamServer>) {
         }
     };
 
+    let mut total_updates = 0;
+    let mut last_print = time::MonoTime::now().unwrap_or_default();
+
     loop {
+        let start_time = match time::MonoTime::now() {
+            Err(e) => {
+                nile_common::critical!(TAG, "Could not get `MonoTime`: {}", e);
+                exit(1);
+            }
+
+            Ok(t) => t,
+        };
+
         let state = spoof_sensors();
 
         if let Err(e) = stream_server.update(stream_handle, state.into()) {
             nile_common::error!(TAG, "Failed to update state: {}", e);
         }
+
+        total_updates += 1;
+
+        if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
+            nile_common::info!(TAG, "Produced {} total updates", total_updates);
+            last_print = time::MonoTime::now().unwrap_or_default();
+        }
+
+        let sleep_time = match start_time.since() {
+            Err(e) => {
+                nile_common::critical!(TAG, "Could not get `MonoTime`: {}", e);
+                exit(1);
+            }
+
+            Ok(t) => Duration::from_millis(1).saturating_sub(t),
+        };
+
+        thread::sleep(sleep_time);
     }
 }
 
@@ -71,11 +104,21 @@ fn run_stand_real(stream_server: &sync::LazyLock<stream::server::StreamServer>) 
         }
     };
 
+    let mut total_updates = 0;
+    let mut last_print = time::MonoTime::now().unwrap_or_default();
+
     loop {
         let state = sensors.sample();
 
         if let Err(e) = stream_server.update(stream_handle, state.into()) {
             nile_common::error!(TAG, "Failed to update state: {}", e);
+        }
+
+        total_updates += 1;
+
+        if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
+            nile_common::info!(TAG, "Produced {} total updates", total_updates);
+            last_print = time::MonoTime::now().unwrap_or_default();
         }
     }
 }
