@@ -9,7 +9,7 @@ use nile_common::stream::raw::{Dec, Value};
 const TAG: &'static str = "Sensors";
 
 const COUNT_PT_OX: usize = 3;
-const COUNT_PT_FUEL: usize = 3;
+const COUNT_PT_FUEL: usize = 2;
 
 #[cfg(not(feature = "sim"))]
 mod handles {
@@ -24,7 +24,6 @@ mod handles {
 
     pub const HANDLE_FUEL_PT0: SpiDeviceHandle = SpiDeviceHandle::new(0);
     pub const HANDLE_FUEL_PT1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_FUEL_PT2: SpiDeviceHandle = SpiDeviceHandle::new(0);
 
     pub const HANDLE_FUEL_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
     pub const HANDLE_FUEL_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
@@ -91,11 +90,10 @@ pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, Spi
     let fuel_pts = [
         Ads1220::open(&spi, handles::HANDLE_FUEL_PT0, pt_config)?,
         Ads1220::open(&spi, handles::HANDLE_FUEL_PT1, pt_config)?,
-        Ads1220::open(&spi, handles::HANDLE_FUEL_PT2, pt_config)?,
     ];
 
     let lc_config: ads1220::Config = ads1220::ConfigOptions {
-        mux: ads1220::Mux::Compare0ToAVSS,
+        mux: ads1220::Mux::Compare0To3,
         gain: ads1220::Gain::Gain1,
         bypass_pga: true,
 
@@ -160,7 +158,6 @@ pub fn spoof_sensors() -> StandState {
         fuel_pressures: [
             13f32 + rand::random_range(-0.8f32..0.8f32),
             0f32 + rand::random_range(-0.8f32..0.8f32),
-            0f32 + rand::random_range(-0.8f32..0.8f32),
         ],
         fuel_weight: 4f32 + rand::random_range(-0.8f32..0.8f32),
         thrust_weight: 0f32 + rand::random_range(-0.8f32..0.8f32),
@@ -211,13 +208,12 @@ fn measure_pressure_transducers<'spi, const N: usize>(
 /// [`StandState`]: StandState
 pub fn stand_state_format() -> Dec {
     Dec::Record(vec![
-        ("Oxodizer Tank Pressure (PSIG)".to_string(), Dec::F32),
+        ("Oxodizer Back Pressure (PSIG)".to_string(), Dec::F32),
         ("Oxodizer Run Pressure (PSIG)".to_string(), Dec::F32),
-        ("Oxodizer Engine Pressure (PSIG)".to_string(), Dec::F32),
+        ("Oxodizer Fill Pressure (PSIG)".to_string(), Dec::F32),
         ("Oxodizer Weight (lbs)".to_string(), Dec::F32),
-        ("Fuel Tank Pressure (PSIG)".to_string(), Dec::F32),
+        ("Fuel Back Pressure (PSIG)".to_string(), Dec::F32),
         ("Fuel Run Pressure (PSIG)".to_string(), Dec::F32),
-        ("Fuel Engine Pressure (PSIG)".to_string(), Dec::F32),
         ("Fuel Weight (lbs)".to_string(), Dec::F32),
         ("Thrust Weight (lbs)".to_string(), Dec::F32),
     ])
@@ -232,7 +228,6 @@ impl Into<Value> for StandState {
             Value::F32(self.oxodizer_weight),
             Value::F32(self.fuel_pressures[0]),
             Value::F32(self.fuel_pressures[1]),
-            Value::F32(self.fuel_pressures[2]),
             Value::F32(self.fuel_weight),
             Value::F32(self.thrust_weight),
         ])
