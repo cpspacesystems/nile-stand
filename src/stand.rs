@@ -1,5 +1,8 @@
 use crate::sensors::stand_state_format;
-use nile_common::{stream, time};
+use nile_common::{
+    command::{self, server::SingleClientTcpListener},
+    stream, time,
+};
 use std::{process::exit, sync, time::Duration};
 
 #[cfg(feature = "sim")]
@@ -17,17 +20,23 @@ const PRINT_PERIOD: Duration = Duration::from_secs(5);
 
 /// Run the stand, differing to the selected cargo feature to determine if we are running a
 /// simulation stand or a real stand.
-pub fn run_stand(stream_server: &sync::LazyLock<stream::server::StreamServer>) {
+pub fn run_stand(
+    stream_server: &sync::LazyLock<stream::server::StreamServer>,
+    command_server: command::server::CommandServer<SingleClientTcpListener>,
+) {
     #[cfg(feature = "sim")]
-    run_stand_sim(stream_server);
+    run_stand_sim(stream_server, command_server);
 
     #[cfg(not(feature = "sim"))]
-    run_stand_real(stream_server);
+    run_stand_real(stream_server, command_server);
 }
 
 /// Run the sim/spoof stand.
 #[cfg(feature = "sim")]
-fn run_stand_sim(stream_server: &sync::LazyLock<stream::server::StreamServer>) {
+fn run_stand_sim(
+    stream_server: &sync::LazyLock<stream::server::StreamServer>,
+    mut command_server: command::server::CommandServer<SingleClientTcpListener>,
+) {
     let stream_handle = match stream_server.declare("Stand State".to_string(), stand_state_format())
     {
         Ok(h) => h,
@@ -49,6 +58,14 @@ fn run_stand_sim(stream_server: &sync::LazyLock<stream::server::StreamServer>) {
 
             Ok(t) => t,
         };
+
+        if let Err(e) = command_server.handle_next_command(|command: command::controls::Control| {
+            const TAG: &'static str = "Command Handler";
+            nile_common::info!(TAG, "Got command: {:?}", command);
+            Ok(command::CommandResponseKind::Success)
+        }) {
+            nile_common::error!(TAG, "Error running command handler: {}", e);
+        }
 
         let state = spoof_sensors();
 
@@ -78,7 +95,10 @@ fn run_stand_sim(stream_server: &sync::LazyLock<stream::server::StreamServer>) {
 
 /// Run a real stand and actually perform sensor I/O.
 #[cfg(not(feature = "sim"))]
-fn run_stand_real(stream_server: &sync::LazyLock<stream::server::StreamServer>) {
+fn run_stand_real(
+    stream_server: &sync::LazyLock<stream::server::StreamServer>,
+    mut command_server: command::server::CommandServer<SingleClientTcpListener>,
+) {
     let spi = match SpiChipSelect::open() {
         Ok(spi) => spi,
         Err(e) => {
@@ -108,6 +128,14 @@ fn run_stand_real(stream_server: &sync::LazyLock<stream::server::StreamServer>) 
     let mut last_print = time::MonoTime::now().unwrap_or_default();
 
     loop {
+        if let Err(e) = command_server.handle_next_command(|command: command::controls::Control| {
+            const TAG: &'static str = "Command Handler";
+            nile_common::info!(TAG, "Got command: {:?}", command);
+            Ok(command::CommandResponseKind::Success)
+        }) {
+            nile_common::error!(TAG, "Error running command handler: {}", e);
+        }
+
         let state = sensors.sample();
 
         if let Err(e) = stream_server.update(stream_handle, state.into()) {

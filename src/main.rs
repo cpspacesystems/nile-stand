@@ -1,5 +1,6 @@
 use crate::stand::run_stand;
 use nile_common::{
+    command,
     log::{self, TerminalTarget},
     stream::{self},
 };
@@ -32,6 +33,14 @@ fn main() {
 
     log::set_global_target(&*LOG_TARGET);
 
+    let command_server = match command::server::CommandServer::bind_and_listen("127.0.0.1:9881") {
+        Ok(cs) => cs,
+        Err(e) => {
+            nile_common::critical!(TAG, "Failed to start `CommandServer`: {}", e);
+            exit(1);
+        }
+    };
+
     nile_common::info!(TAG, "Starting stand ...");
-    run_stand(&STREAM_SERVER);
+    run_stand(&STREAM_SERVER, command_server);
 }
