@@ -81,6 +81,7 @@ name = "nile-stand"
 version = "0.1.0"
 dependencies = [
  "gpio-cdev",
+ "libc",
  "nile-common",
  "rand",
  "spidev",

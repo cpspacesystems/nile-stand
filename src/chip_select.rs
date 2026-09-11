@@ -6,17 +6,12 @@ use std::{
     error::Error,
     fmt::Display,
     io,
+    path::Path,
     sync::{RwLock, RwLockWriteGuard},
 };
 
 /// Logging tag.
 const TAG: &'static str = "Chip Select";
-
-/// GPIO device we're using for chip select pins.
-const GPIO_CHIP: &'static str = "/dev/gpiochip0";
-
-/// The SPI device we hijack to do this chip select thing.
-const SPI_DEVICE: &'static str = "/dev/spidev0.0";
 
 /// Consumer ID for spidev API.
 const CONSUMER_ID: &'static str = "nile-stand";
@@ -56,10 +51,11 @@ const PIN_ACTIVE: u8 = 0;
 const PIN_INACTIVE: u8 = 1;
 
 impl SpiChipSelect {
-    /// Open both the GPIO and SPI devices needed to perform chip selection.
-    pub fn open() -> Result<Self, SpiError> {
-        let bus = Spidev::open(SPI_DEVICE)?;
-        let chip = Chip::new(GPIO_CHIP)?;
+    /// Open both the GPIO and SPI devices needed to perform chip selection. Opens devices at the
+    /// paths given.
+    pub fn open(spi: impl AsRef<Path>, cs: impl AsRef<Path>) -> Result<Self, SpiError> {
+        let bus = Spidev::open(spi)?;
+        let chip = Chip::new(cs)?;
 
         Ok(SpiChipSelect {
             sync: RwLock::new((bus, chip)),

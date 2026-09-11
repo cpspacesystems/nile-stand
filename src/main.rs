@@ -1,3 +1,5 @@
+#![feature(generic_const_exprs)]
+
 use crate::stand::run_stand;
 use nile_common::{
     command,
@@ -8,6 +10,7 @@ use std::{process::exit, sync};
 
 mod chip_select;
 mod drivers;
+mod i2c;
 mod sensors;
 mod stand;
 

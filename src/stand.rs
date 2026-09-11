@@ -3,6 +3,8 @@ use nile_common::{
     command::{self, server::SingleClientTcpListener},
     stream, time,
 };
+#[cfg(not(feature = "sim"))]
+use std::sync::{Arc, RwLock};
 use std::{process::exit, sync, time::Duration};
 
 #[cfg(feature = "sim")]
@@ -11,7 +13,7 @@ use crate::sensors::spoof_sensors;
 use std::thread;
 
 #[cfg(not(feature = "sim"))]
-use crate::{chip_select::SpiChipSelect, sensors};
+use crate::{chip_select::SpiChipSelect, drivers::dsub, i2c, sensors};
 
 const TAG: &'static str = "Stand";
 
@@ -99,8 +101,43 @@ fn run_stand_real(
     stream_server: &sync::LazyLock<stream::server::StreamServer>,
     mut command_server: command::server::CommandServer<SingleClientTcpListener>,
 ) {
-    let spi = match SpiChipSelect::open() {
-        Ok(spi) => spi,
+    const I2C_BUS: &'static str = "/dev/i2c-2";
+    const GPIO_CHIP: &'static str = "/dev/gpiochip0";
+    const SPI_DEVICE: &'static str = "/dev/spidev0.0";
+
+    let i2c = Arc::new(RwLock::new(match i2c::Bus::open(I2C_BUS) {
+        Ok(i2c) => {
+            nile_common::info!(TAG, "Opened I2C bus '{I2C_BUS}'.");
+            i2c
+        }
+
+        Err(e) => {
+            nile_common::critical!(TAG, "Could not open I2C: {}", e);
+            exit(1);
+        }
+    }));
+
+    let dsub_controller = match dsub::NileDsubController::open(i2c.clone()) {
+        Ok(dsub) => {
+            nile_common::info!(TAG, "Connected to NILE DSUB Controller.");
+            dsub
+        }
+
+        Err(e) => {
+            nile_common::critical!(TAG, "Could not open NILE DSUB Controller: {}", e);
+            exit(1);
+        }
+    };
+
+    let spi = match SpiChipSelect::open(SPI_DEVICE, GPIO_CHIP) {
+        Ok(spi) => {
+            nile_common::info!(
+                TAG,
+                "Started SPI bus using '{SPI_DEVICE}' for SPI and '{GPIO_CHIP}' for chip select."
+            );
+            spi
+        }
+
         Err(e) => {
             nile_common::critical!(TAG, "Failed to open SPI chip select: {}", e);
             exit(1);
