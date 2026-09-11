@@ -1,5 +1,6 @@
 //! Linux I2C wrapper, this module originally from sensor-daemon (same authorship as this project).
 
+#![allow(dead_code)]
 #![cfg(target_family = "unix")]
 #![cfg(not(feature = "sim"))]
 
@@ -10,6 +11,8 @@ use std::{
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::Path,
 };
+
+const TAG: &'static str = "I2C";
 
 /// An I2C bus.
 #[derive(Debug)]
@@ -54,6 +57,8 @@ impl Bus {
                 return Err(io::Error::last_os_error());
             }
         }
+
+        log_functionality_summary(funcs);
 
         if !functionality_present(funcs, Functionality::I2c) {
             return Err(io::Error::new(
@@ -216,6 +221,35 @@ impl Bus {
 /// [`Functionality`]: Functionality
 fn functionality_present(funcs: usize, f: Functionality) -> bool {
     funcs & f as usize == f as usize
+}
+
+fn log_functionality_summary(funcs: usize) {
+    nile_common::debug!(TAG, "I2C Bus functionalities:");
+    nile_common::debug!(
+        TAG,
+        "\tI2C: {}",
+        functionality_present(funcs, Functionality::I2c)
+    );
+    nile_common::debug!(
+        TAG,
+        "\tTen bit addresses: {}",
+        functionality_present(funcs, Functionality::TenBitAddress)
+    );
+    nile_common::debug!(
+        TAG,
+        "\tProtocol mangling: {}",
+        functionality_present(funcs, Functionality::ProtocolMangling)
+    );
+    nile_common::debug!(
+        TAG,
+        "\tNo start: {}",
+        functionality_present(funcs, Functionality::NoStart)
+    );
+    nile_common::debug!(
+        TAG,
+        "\tSlave: {}",
+        functionality_present(funcs, Functionality::Slave)
+    );
 }
 
 /// Data required by `ioctl` for making combined read and write actions over I2C. This is the
