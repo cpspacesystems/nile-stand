@@ -1,3 +1,5 @@
+//! Sensor agregation, sampling, spoofing, and streaming.
+
 #[cfg(not(feature = "sim"))]
 use crate::{
     chip_select::{SpiChipSelect, SpiError},

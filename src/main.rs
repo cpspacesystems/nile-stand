@@ -1,5 +1,3 @@
-#![feature(generic_const_exprs)]
-
 use crate::stand::run_stand;
 use nile_common::{
     command,

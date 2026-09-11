@@ -1,3 +1,5 @@
+//! Highest level call that actually starts the stand's job, including simulation modes.
+
 use crate::sensors::stand_state_format;
 use nile_common::{
     command::{self, server::SingleClientTcpListener},
