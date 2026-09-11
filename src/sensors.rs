@@ -33,6 +33,7 @@ mod handles {
     pub const HANDLE_THRUST_LC2: SpiDeviceHandle = SpiDeviceHandle::new(0);
 }
 
+/// Complete set of sensors on the NILE Stand.
 #[cfg(not(feature = "sim"))]
 pub struct Sensors<'spi> {
     oxodizer_pts: [Ads1220<'spi>; COUNT_PT_OX],
@@ -44,6 +45,7 @@ pub struct Sensors<'spi> {
     thrust_lcs: [Ads1220<'spi>; 3],
 }
 
+/// Measured state of the NILE Stand at some moment.
 pub struct StandState {
     /// Pressures measured from the oxodizer pressure transducers. The length and order of this
     /// array will have parity with that of the sensors themselves in [`Sensors`].
@@ -67,6 +69,7 @@ pub struct StandState {
     thrust_weight: f32,
 }
 
+/// Initialize all sensors.
 #[cfg(not(feature = "sim"))]
 pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, SpiError> {
     let pt_config: ads1220::Config = ads1220::ConfigOptions {
@@ -81,16 +84,21 @@ pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, Spi
     }
     .into();
 
-    let oxodizer_pts = [
-        Ads1220::open(&spi, handles::HANDLE_OX_PT0, pt_config)?,
-        Ads1220::open(&spi, handles::HANDLE_OX_PT1, pt_config)?,
-        Ads1220::open(&spi, handles::HANDLE_OX_PT2, pt_config)?,
-    ];
+    let ox_pt0 = Ads1220::open(&spi, handles::HANDLE_OX_PT0, pt_config)?;
+    nile_common::info!(TAG, "Opened and configured Oxodizer PT0.");
+    let ox_pt1 = Ads1220::open(&spi, handles::HANDLE_OX_PT1, pt_config)?;
+    nile_common::info!(TAG, "Opened and configured Oxodizer PT1.");
+    let ox_pt2 = Ads1220::open(&spi, handles::HANDLE_OX_PT2, pt_config)?;
+    nile_common::info!(TAG, "Opened and configured Oxodizer PT2.");
 
-    let fuel_pts = [
-        Ads1220::open(&spi, handles::HANDLE_FUEL_PT0, pt_config)?,
-        Ads1220::open(&spi, handles::HANDLE_FUEL_PT1, pt_config)?,
-    ];
+    let oxodizer_pts = [ox_pt0, ox_pt1, ox_pt2];
+
+    let fuel_pt0 = Ads1220::open(&spi, handles::HANDLE_FUEL_PT0, pt_config)?;
+    nile_common::info!(TAG, "Opened and configured Fuel PT0.");
+    let fuel_pt1 = Ads1220::open(&spi, handles::HANDLE_FUEL_PT1, pt_config)?;
+    nile_common::info!(TAG, "Opened and configured Fuel PT1.");
+
+    let fuel_pts = [fuel_pt0, fuel_pt1];
 
     let lc_config: ads1220::Config = ads1220::ConfigOptions {
         mux: ads1220::Mux::Compare0To3,
@@ -104,21 +112,28 @@ pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, Spi
     }
     .into();
 
-    let oxodizer_lcs = [
-        Ads1220::open(&spi, handles::HANDLE_OX_LC0, lc_config)?,
-        Ads1220::open(&spi, handles::HANDLE_OX_LC1, lc_config)?,
-    ];
+    let ox_lx0 = Ads1220::open(&spi, handles::HANDLE_OX_LC0, lc_config)?;
+    nile_common::info!(TAG, "Opened and configured Oxodizer LC0.");
+    let ox_lx1 = Ads1220::open(&spi, handles::HANDLE_OX_LC1, lc_config)?;
+    nile_common::info!(TAG, "Opened and configured Oxodizer LC1.");
 
-    let fuel_lcs = [
-        Ads1220::open(&spi, handles::HANDLE_FUEL_LC0, lc_config)?,
-        Ads1220::open(&spi, handles::HANDLE_FUEL_LC1, lc_config)?,
-    ];
+    let oxodizer_lcs = [ox_lx0, ox_lx1];
 
-    let thrust_lcs = [
-        Ads1220::open(&spi, handles::HANDLE_THRUST_LC0, lc_config)?,
-        Ads1220::open(&spi, handles::HANDLE_THRUST_LC1, lc_config)?,
-        Ads1220::open(&spi, handles::HANDLE_THRUST_LC2, lc_config)?,
-    ];
+    let fuel_lc0 = Ads1220::open(&spi, handles::HANDLE_FUEL_LC0, lc_config)?;
+    nile_common::info!(TAG, "Opened and configured Fuel LC0.");
+    let fuel_lc1 = Ads1220::open(&spi, handles::HANDLE_FUEL_LC1, lc_config)?;
+    nile_common::info!(TAG, "Opened and configured Fuel LC1.");
+
+    let fuel_lcs = [fuel_lc0, fuel_lc1];
+
+    let thrust_lc0 = Ads1220::open(&spi, handles::HANDLE_THRUST_LC0, lc_config)?;
+    nile_common::info!(TAG, "Opened and configured Thrust LC0.");
+    let thrust_lc1 = Ads1220::open(&spi, handles::HANDLE_THRUST_LC1, lc_config)?;
+    nile_common::info!(TAG, "Opened and configured Thrust LC1.");
+    let thrust_lc2 = Ads1220::open(&spi, handles::HANDLE_THRUST_LC2, lc_config)?;
+    nile_common::info!(TAG, "Opened and configured Thrust LC2.");
+
+    let thrust_lcs = [thrust_lc0, thrust_lc1, thrust_lc2];
 
     Ok(Sensors {
         oxodizer_pts,
@@ -208,14 +223,32 @@ fn measure_pressure_transducers<'spi, const N: usize>(
 /// [`StandState`]: StandState
 pub fn stand_state_format() -> Dec {
     Dec::Record(vec![
-        ("Oxodizer Back Pressure (PSIG)".to_string(), Dec::F32),
-        ("Oxodizer Run Pressure (PSIG)".to_string(), Dec::F32),
-        ("Oxodizer Fill Pressure (PSIG)".to_string(), Dec::F32),
-        ("Oxodizer Weight (lbs)".to_string(), Dec::F32),
-        ("Fuel Back Pressure (PSIG)".to_string(), Dec::F32),
-        ("Fuel Run Pressure (PSIG)".to_string(), Dec::F32),
-        ("Fuel Weight (lbs)".to_string(), Dec::F32),
-        ("Thrust Weight (lbs)".to_string(), Dec::F32),
+        (
+            "Oxodizer Back Pressure (Oxodizer PT0) (PSIG)".to_string(),
+            Dec::F32,
+        ),
+        (
+            "Oxodizer Run Pressure (Oxodizer PT1) (PSIG)".to_string(),
+            Dec::F32,
+        ),
+        (
+            "Oxodizer Fill Pressure (Oxodizer PT2) (PSIG)".to_string(),
+            Dec::F32,
+        ),
+        (
+            "Oxodizer Weight (Oxodizer LC0 + Oxodizer LC1) (lbs)".to_string(),
+            Dec::F32,
+        ),
+        ("Fuel Back Pressure (Fuel PT0) (PSIG)".to_string(), Dec::F32),
+        ("Fuel Run Pressure (Fuel PT1) (PSIG)".to_string(), Dec::F32),
+        (
+            "Fuel Weight (Fuel LC0 + Fuel LC1) (lbs)".to_string(),
+            Dec::F32,
+        ),
+        (
+            "Thrust Weight (Thrust LC0 + Thrust LC1 + Thrust LC2) (lbs)".to_string(),
+            Dec::F32,
+        ),
     ])
 }
 
