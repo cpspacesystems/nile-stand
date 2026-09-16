@@ -1,23 +1,21 @@
 //! Sensor agregation, sampling, spoofing, and streaming.
 
-#[cfg(not(feature = "sim"))]
+#![cfg(not(feature = "sim"))]
+
 use crate::{
     chip_select::{SpiChipSelect, SpiError},
     drivers::ads1220::{self, Ads1220, ConfigOptions},
     stand_config::{SensorConfig, SensorType, StandConfig, port_number_spi_handle},
 };
-#[cfg(not(feature = "sim"))]
 use nile_common::stream::{
     raw::{Dec, DecHandle, StreamError, Value},
     server::StreamServer,
 };
-#[cfg(not(feature = "sim"))]
 use std::collections::BTreeMap;
 
 const TAG: &'static str = "Sensors";
 
 /// Config for pressure transducers.
-#[cfg(not(feature = "sim"))]
 fn ads_config_pt() -> ads1220::Config {
     ads1220::ConfigOptions {
         mux: ads1220::Mux::Compare0ToAVSS,
@@ -33,7 +31,6 @@ fn ads_config_pt() -> ads1220::Config {
 }
 
 /// Config for load cells.
-#[cfg(not(feature = "sim"))]
 fn ads_config_lc() -> ads1220::Config {
     ads1220::ConfigOptions {
         mux: ads1220::Mux::Compare0To3,
@@ -49,7 +46,6 @@ fn ads_config_lc() -> ads1220::Config {
 }
 
 /// Complete set of sensors on the NILE Stand, according to configuration.
-#[cfg(not(feature = "sim"))]
 pub struct Sensors<'spi> {
     sensor_map: BTreeMap<DecHandle, StreamedSensor<'spi>>,
 }
@@ -59,7 +55,6 @@ pub struct Sensors<'spi> {
 /// to adjust measurements.
 ///
 /// This function may fail, but exits the program on doing so.
-#[cfg(not(feature = "sim"))]
 pub fn init_sensors<'spi>(
     config: StandConfig,
     spi: &'spi SpiChipSelect,
@@ -102,7 +97,6 @@ pub fn init_sensors<'spi>(
     Sensors { sensor_map }
 }
 
-#[cfg(not(feature = "sim"))]
 impl<'spi> Sensors<'spi> {
     pub fn sample(&mut self, stream: &StreamServer) {
         for (dec_handle, streamed_sensor) in self.sensor_map.iter_mut() {
@@ -134,7 +128,6 @@ impl<'spi> Sensors<'spi> {
 /// An initialized sensor intended for publishing values over a [`StreamServer`].
 ///
 /// [`StreamServer`]: StreamServer
-#[cfg(not(feature = "sim"))]
 enum StreamedSensor<'spi> {
     /// Simple individual sensor.
     Individual { name: String, ads: Ads1220<'spi> },
@@ -146,7 +139,6 @@ enum StreamedSensor<'spi> {
     },
 }
 
-#[cfg(not(feature = "sim"))]
 impl<'spi> StreamedSensor<'spi> {
     /// Declare this [`StreamedSensor`] over the [`StreamServer`] and return the created
     /// [`DecHandle`].
@@ -227,7 +219,6 @@ impl<'spi> StreamedSensor<'spi> {
 /// Initialize an individual sensor according to the given [`SensorConfig`].
 ///
 /// [`SensorConfig`]: SensorConfig
-#[cfg(not(feature = "sim"))]
 fn init_sensor<'spi>(
     stream: &StreamServer,
     spi: &'spi SpiChipSelect,
