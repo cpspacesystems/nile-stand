@@ -1,16 +1,20 @@
+#![feature(iterator_try_collect)]
+
 use crate::stand::run_stand;
+use core::net;
 use nile_common::{
     command,
-    log::{self, TerminalTarget},
+    log::{self, FileTarget, TerminalTarget},
     stream::{self},
 };
-use std::{process::exit, sync};
+use std::{process::exit, sync, time};
 
 mod chip_select;
 mod drivers;
 mod i2c;
 mod sensors;
 mod stand;
+mod stand_config;
 
 const TAG: &'static str = "Main";
 
@@ -18,9 +22,47 @@ fn main() {
     // Still output basic logs before we start the server, may wish to start file logging now too.
     log::set_global_target(&TerminalTarget);
 
+    // File we want to log to, named using the current wall clock time.
+    static LOG_FILE: sync::LazyLock<FileTarget<std::string::String>> = sync::LazyLock::new(|| {
+        FileTarget::new(|| {
+            let now = time::SystemTime::now();
+            let timestamp = humantime::format_rfc3339_seconds(now);
+            format!("./NILE Stand {}.log", timestamp)
+        })
+    });
+
+    // Second partial log target as we connect the stream to it.
+    static PRE_LOG_TARGET: sync::LazyLock<log::CompoundTarget> =
+        sync::LazyLock::new(|| log::compile(log::target(), &*LOG_FILE));
+
+    log::set_global_target(&*PRE_LOG_TARGET);
+
+    // Open our configuration, our next steps need it, must be static for stream initialization
+    // since we use the stream as a log target and log targets must be static.
+    static CONFIG: sync::LazyLock<stand_config::StandConfig> =
+        sync::LazyLock::new(|| match stand_config::read_config() {
+            Ok(conf) => conf,
+            Err(e) => {
+                nile_common::critical!(TAG, "Error while reading config: {}", e);
+                exit(1);
+            }
+        });
+
+    // Force this so our debug output is computed rather than a lazy placeholder.
+    let _ = sync::LazyLock::force(&CONFIG);
+
+    nile_common::debug!(TAG, "Using config: {:#?}", CONFIG);
+
+    // Start the stream server, which must be static to be used as a log target.
     static STREAM_SERVER: sync::LazyLock<stream::server::StreamServer> =
         sync::LazyLock::new(|| {
-            match stream::server::StreamServer::bind_and_start("127.0.0.1:9880") {
+            // Bind locally if the peer-to-peer address fails.
+            let stream_addresses = [
+                net::SocketAddr::from(([10, 0, 0, 1], CONFIG.stream_port)),
+                net::SocketAddr::from(([127, 0, 0, 1], CONFIG.stream_port)),
+            ];
+
+            match stream::server::StreamServer::bind_and_start(&stream_addresses[..]) {
                 Ok(s) => s,
                 Err(e) => {
                     nile_common::critical!(TAG, "Failed to start `StreamServer`: {}!", e);
@@ -29,18 +71,26 @@ fn main() {
             }
         });
 
+    // Compose our final log target.
     static LOG_TARGET: sync::LazyLock<log::CompoundTarget> =
-        sync::LazyLock::new(|| log::compile(&TerminalTarget, &*STREAM_SERVER));
+        sync::LazyLock::new(|| log::compile(log::target(), &*STREAM_SERVER));
 
     log::set_global_target(&*LOG_TARGET);
 
-    let command_server = match command::server::CommandServer::bind_and_listen("127.0.0.1:9881") {
-        Ok(cs) => cs,
-        Err(e) => {
-            nile_common::critical!(TAG, "Failed to start `CommandServer`: {}", e);
-            exit(1);
-        }
-    };
+    // Bind locally if the peer-to-peer address fails.
+    let command_addresses = [
+        net::SocketAddr::from(([10, 0, 0, 1], CONFIG.command_port)),
+        net::SocketAddr::from(([127, 0, 0, 1], CONFIG.command_port)),
+    ];
+
+    let command_server =
+        match command::server::CommandServer::bind_and_listen(&command_addresses[..]) {
+            Ok(cs) => cs,
+            Err(e) => {
+                nile_common::critical!(TAG, "Failed to start `CommandServer`: {}", e);
+                exit(1);
+            }
+        };
 
     nile_common::info!(TAG, "Starting stand ...");
     run_stand(&STREAM_SERVER, command_server);

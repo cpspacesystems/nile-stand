@@ -1,0 +1,153 @@
+(
+    // Port to publish telemetry over network. Default is 8369, which is the
+    // four ASCII characters "NILE", in decimal, each modulo ten.
+    stream_port: 8369,
+
+    // Port to listen for commands over network. Default is 8369, which is
+    // `stream_port`'s default plus one.
+    command_port: 8370,
+    
+    // List of all sensors we configure.
+    sensors: [
+        // Define a "sum of sensors" scale, this will make the stand take all
+        // the "components" sensors, add their values, and make that a new
+        // published value.
+        //
+        // A sum of three sensors might look like this, the sum itself is
+        // published in a group with the same name, and its components are
+        // published with it.
+        //    Group: [Sum Name]:
+        //        [Sum Name]: [x + y + z]
+        //        [Component 0]: x
+        //        [Component 1]: y
+        //        [Component 2]: z
+        SumOf(
+            // Name of the sum, as well as the containing group.
+            name: "Oxodizer Tank Scale (lbs)",
+
+            // The component sensors which will be added to create one
+            // measurement.
+            components: [
+                // This is the same as the objects within "sensors" above, so
+                // you can define sums of sums of sensors as deep as you like.
+                Individual(
+                    // This name will show up in the same group as the sum, and
+                    // is published along side it.
+                    name: "Load Cell 0",
+
+                    // What type of sensor is this? One of "LoadCell" or
+                    // "PressureTransducer"
+                    sensor_type: LoadCell,
+
+                    // The voltage which represents zero.
+                    zero_point: 0.0,
+
+                    // Meaningful unit per volt, e.g. 30PSI/V.
+                    scale: 1.0,
+
+                    // What port this sensor is connected to on the NILE Stand.
+                    port: 0,
+                ),
+
+                Individual(
+                    name: "Load Cell 1",
+                    sensor_type: LoadCell,
+                    zero_point: 0.0,
+                    scale: 1.0,
+                    port: 1,
+                ),
+            ],
+        ),
+
+        
+        SumOf(
+            name: "Fuel Tank Scale (lbs)",
+            components: [
+                Individual(
+                    name: "Load Cell 0",
+                    sensor_type: LoadCell,
+                    zero_point: 0.0,
+                    scale: 1.0,
+                    port: 2,
+                ),
+
+                Individual(
+                    name: "Load Cell 1",
+                    sensor_type: LoadCell,
+                    zero_point: 0.0,
+                    scale: 1.0,
+                    port: 3,
+                ),
+            ],
+        ),
+
+        SumOf(
+            name: "Thrust Scale (lbs)",
+            components: [
+                Individual(
+                    name: "Load Cell 0",
+                    sensor_type: LoadCell,
+                    zero_point: 0.0,
+                    scale: 1.0,
+                    port: 4,
+                ),
+                Individual(
+                    name: "Load Cell 1",
+                    sensor_type: LoadCell,
+                    zero_point: 0.0,
+                    scale: 1.0,
+                    port: 5,
+                ),
+                Individual(
+                    name: "Load Cell 2",
+                    sensor_type: LoadCell,
+                    zero_point: 0.0,
+                    scale: 1.0,
+                    port: 6,
+                ),
+            ],
+        ),
+
+        // Individual sensors map directly, one to one, a sensor to a published
+        // value.
+        Individual(
+            name: "Oxodizer Tank Pressure (PSIG)",
+            sensor_type: PressureTransducer,
+            zero_point: 0.0,
+            scale: 1.0,
+            port: 7,
+        ),
+
+        Individual(
+            name: "Oxodizer Run Pressure (PSIG)",
+            sensor_type: PressureTransducer,
+            zero_point: 0.0,
+            scale: 1.0,
+            port: 8,
+        ),
+
+        Individual(
+            name: "Fuel Tank Pressure (PSIG)",
+            sensor_type: PressureTransducer,
+            zero_point: 0.0,
+            scale: 1.0,
+            port: 9,
+        ),
+
+        Individual(
+            name: "Fuel Run Pressure (PSIG)",
+            sensor_type: PressureTransducer,
+            zero_point: 0.0,
+            scale: 1.0,
+            port: 10,
+        ),
+
+        Individual(
+            name: "Oxodizer Fill Pressure (PSIG)",
+            sensor_type: PressureTransducer,
+            zero_point: 0.0,
+            scale: 1.0,
+            port: 11,
+        ),
+    ],
+)

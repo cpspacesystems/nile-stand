@@ -4,77 +4,22 @@
 use crate::{
     chip_select::{SpiChipSelect, SpiError},
     drivers::ads1220::{self, Ads1220, ConfigOptions},
+    stand_config::{SensorConfig, SensorType, StandConfig, port_number_spi_handle},
 };
-use nile_common::stream::raw::{Dec, Value};
-
 #[cfg(not(feature = "sim"))]
+use nile_common::stream::{
+    raw::{Dec, DecHandle, StreamError, Value},
+    server::StreamServer,
+};
+#[cfg(not(feature = "sim"))]
+use std::collections::BTreeMap;
+
 const TAG: &'static str = "Sensors";
 
-const COUNT_PT_OX: usize = 3;
-const COUNT_PT_FUEL: usize = 2;
-
+/// Config for pressure transducers.
 #[cfg(not(feature = "sim"))]
-mod handles {
-    use crate::chip_select::SpiDeviceHandle;
-
-    pub const HANDLE_OX_PT0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_OX_PT1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_OX_PT2: SpiDeviceHandle = SpiDeviceHandle::new(0);
-
-    pub const HANDLE_OX_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_OX_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-
-    pub const HANDLE_FUEL_PT0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_FUEL_PT1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-
-    pub const HANDLE_FUEL_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_FUEL_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-
-    pub const HANDLE_THRUST_LC0: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_THRUST_LC1: SpiDeviceHandle = SpiDeviceHandle::new(0);
-    pub const HANDLE_THRUST_LC2: SpiDeviceHandle = SpiDeviceHandle::new(0);
-}
-
-/// Complete set of sensors on the NILE Stand.
-#[cfg(not(feature = "sim"))]
-pub struct Sensors<'spi> {
-    oxodizer_pts: [Ads1220<'spi>; COUNT_PT_OX],
-    oxodizer_lcs: [Ads1220<'spi>; 2],
-
-    fuel_pts: [Ads1220<'spi>; COUNT_PT_FUEL],
-    fuel_lcs: [Ads1220<'spi>; 2],
-
-    thrust_lcs: [Ads1220<'spi>; 3],
-}
-
-/// Measured state of the NILE Stand at some moment.
-pub struct StandState {
-    /// Pressures measured from the oxodizer pressure transducers. The length and order of this
-    /// array will have parity with that of the sensors themselves in [`Sensors`].
-    ///
-    /// [`Sensors`]: Sensors
-    oxodizer_pressures: [f32; COUNT_PT_OX],
-
-    /// Weight of the oxodizer in pounds.
-    oxodizer_weight: f32,
-
-    /// Pressures measured from the fuel pressure transducers. The length and order of this array
-    /// will have parity with that of the sensors themselves in [`Sensors`].
-    ///
-    /// [`Sensors`]: Sensors
-    fuel_pressures: [f32; COUNT_PT_FUEL],
-
-    /// Weight of the fuel in pounds.
-    fuel_weight: f32,
-
-    /// Measured thrust in pounds.
-    thrust_weight: f32,
-}
-
-/// Initialize all sensors.
-#[cfg(not(feature = "sim"))]
-pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, SpiError> {
-    let pt_config: ads1220::Config = ads1220::ConfigOptions {
+fn ads_config_pt() -> ads1220::Config {
+    ads1220::ConfigOptions {
         mux: ads1220::Mux::Compare0ToAVSS,
         gain: ads1220::Gain::Gain1,
         bypass_pga: true,
@@ -84,25 +29,13 @@ pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, Spi
 
         ..ConfigOptions::default()
     }
-    .into();
+    .into()
+}
 
-    let ox_pt0 = Ads1220::open(&spi, handles::HANDLE_OX_PT0, pt_config)?;
-    nile_common::info!(TAG, "Opened and configured Oxodizer PT0.");
-    let ox_pt1 = Ads1220::open(&spi, handles::HANDLE_OX_PT1, pt_config)?;
-    nile_common::info!(TAG, "Opened and configured Oxodizer PT1.");
-    let ox_pt2 = Ads1220::open(&spi, handles::HANDLE_OX_PT2, pt_config)?;
-    nile_common::info!(TAG, "Opened and configured Oxodizer PT2.");
-
-    let oxodizer_pts = [ox_pt0, ox_pt1, ox_pt2];
-
-    let fuel_pt0 = Ads1220::open(&spi, handles::HANDLE_FUEL_PT0, pt_config)?;
-    nile_common::info!(TAG, "Opened and configured Fuel PT0.");
-    let fuel_pt1 = Ads1220::open(&spi, handles::HANDLE_FUEL_PT1, pt_config)?;
-    nile_common::info!(TAG, "Opened and configured Fuel PT1.");
-
-    let fuel_pts = [fuel_pt0, fuel_pt1];
-
-    let lc_config: ads1220::Config = ads1220::ConfigOptions {
+/// Config for load cells.
+#[cfg(not(feature = "sim"))]
+fn ads_config_lc() -> ads1220::Config {
+    ads1220::ConfigOptions {
         mux: ads1220::Mux::Compare0To3,
         gain: ads1220::Gain::Gain1,
         bypass_pga: true,
@@ -112,159 +45,223 @@ pub fn init_sensors<'spi>(spi: &'spi SpiChipSelect) -> Result<Sensors<'spi>, Spi
 
         ..ConfigOptions::default()
     }
-    .into();
+    .into()
+}
 
-    let ox_lx0 = Ads1220::open(&spi, handles::HANDLE_OX_LC0, lc_config)?;
-    nile_common::info!(TAG, "Opened and configured Oxodizer LC0.");
-    let ox_lx1 = Ads1220::open(&spi, handles::HANDLE_OX_LC1, lc_config)?;
-    nile_common::info!(TAG, "Opened and configured Oxodizer LC1.");
+/// Complete set of sensors on the NILE Stand, according to configuration.
+#[cfg(not(feature = "sim"))]
+pub struct Sensors<'spi> {
+    sensor_map: BTreeMap<DecHandle, StreamedSensor<'spi>>,
+}
 
-    let oxodizer_lcs = [ox_lx0, ox_lx1];
+/// Initialize all sensors from the given [`StandConfig`]. This will apply the appropriate ADS1220
+/// config for the type of sensor selected and apply the given options from the config to the sensor
+/// to adjust measurements.
+///
+/// This function may fail, but exits the program on doing so.
+#[cfg(not(feature = "sim"))]
+pub fn init_sensors<'spi>(
+    config: StandConfig,
+    spi: &'spi SpiChipSelect,
+    stream: &StreamServer,
+) -> Sensors<'spi> {
+    let mut sensor_map: BTreeMap<DecHandle, StreamedSensor<'spi>> = BTreeMap::new();
 
-    let fuel_lc0 = Ads1220::open(&spi, handles::HANDLE_FUEL_LC0, lc_config)?;
-    nile_common::info!(TAG, "Opened and configured Fuel LC0.");
-    let fuel_lc1 = Ads1220::open(&spi, handles::HANDLE_FUEL_LC1, lc_config)?;
-    nile_common::info!(TAG, "Opened and configured Fuel LC1.");
+    for sensor_config in config.sensors {
+        let sensor = match init_sensor(stream, spi, sensor_config.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                nile_common::critical!(
+                    TAG,
+                    "Failed to initialize sensor '{}': {}",
+                    sensor_config.name(),
+                    e
+                );
 
-    let fuel_lcs = [fuel_lc0, fuel_lc1];
+                std::process::exit(1);
+            }
+        };
 
-    let thrust_lc0 = Ads1220::open(&spi, handles::HANDLE_THRUST_LC0, lc_config)?;
-    nile_common::info!(TAG, "Opened and configured Thrust LC0.");
-    let thrust_lc1 = Ads1220::open(&spi, handles::HANDLE_THRUST_LC1, lc_config)?;
-    nile_common::info!(TAG, "Opened and configured Thrust LC1.");
-    let thrust_lc2 = Ads1220::open(&spi, handles::HANDLE_THRUST_LC2, lc_config)?;
-    nile_common::info!(TAG, "Opened and configured Thrust LC2.");
+        let dec_handle = match sensor.declare(stream) {
+            Ok(handle) => handle,
+            Err(e) => {
+                nile_common::critical!(
+                    TAG,
+                    "Could not declare '{}' over stream: {}",
+                    sensor_config.name(),
+                    e
+                );
 
-    let thrust_lcs = [thrust_lc0, thrust_lc1, thrust_lc2];
+                std::process::exit(1);
+            }
+        };
 
-    Ok(Sensors {
-        oxodizer_pts,
-        oxodizer_lcs,
-        fuel_pts,
-        fuel_lcs,
-        thrust_lcs,
-    })
+        let _ = sensor_map.insert(dec_handle, sensor);
+    }
+
+    Sensors { sensor_map }
 }
 
 #[cfg(not(feature = "sim"))]
 impl<'spi> Sensors<'spi> {
-    /// Sample all sensors, swallowing and logging error.
-    pub fn sample(&mut self) -> StandState {
-        StandState {
-            oxodizer_pressures: measure_pressure_transducers(&self.oxodizer_pts),
-            oxodizer_weight: measure_scale(&self.oxodizer_lcs),
+    pub fn sample(&mut self, stream: &StreamServer) {
+        for (dec_handle, streamed_sensor) in self.sensor_map.iter_mut() {
+            let sample = match streamed_sensor.sample() {
+                Ok(s) => s,
+                Err(e) => {
+                    nile_common::error!(
+                        TAG,
+                        "Failed to sample '{}': {}",
+                        streamed_sensor.name(),
+                        e
+                    );
+                    continue;
+                }
+            };
 
-            fuel_pressures: measure_pressure_transducers(&self.fuel_pts),
-            fuel_weight: measure_scale(&self.fuel_lcs),
-
-            thrust_weight: measure_scale(&self.thrust_lcs),
+            if let Err(e) = stream.update(*dec_handle, sample) {
+                nile_common::error!(
+                    TAG,
+                    "Failed to update '{}' over stream: {}",
+                    streamed_sensor.name(),
+                    e
+                );
+            }
         }
     }
 }
 
-/// Spoof semi-random values for the stand.
-#[cfg(feature = "sim")]
-pub fn spoof_sensors() -> StandState {
-    StandState {
-        oxodizer_pressures: [
-            12f32 + rand::random_range(-0.8f32..0.8f32),
-            0f32 + rand::random_range(-0.8f32..0.8f32),
-            0f32 + rand::random_range(-0.8f32..0.8f32),
-        ],
-        oxodizer_weight: 6f32 + rand::random_range(-0.8f32..0.8f32),
-        fuel_pressures: [
-            13f32 + rand::random_range(-0.8f32..0.8f32),
-            0f32 + rand::random_range(-0.8f32..0.8f32),
-        ],
-        fuel_weight: 4f32 + rand::random_range(-0.8f32..0.8f32),
-        thrust_weight: 0f32 + rand::random_range(-0.8f32..0.8f32),
+/// An initialized sensor intended for publishing values over a [`StreamServer`].
+///
+/// [`StreamServer`]: StreamServer
+#[cfg(not(feature = "sim"))]
+enum StreamedSensor<'spi> {
+    /// Simple individual sensor.
+    Individual { name: String, ads: Ads1220<'spi> },
+
+    /// "Sensor" which is made up of the sum of other sensors' measurements.
+    SumOf {
+        name: String,
+        components: Vec<StreamedSensor<'spi>>,
+    },
+}
+
+#[cfg(not(feature = "sim"))]
+impl<'spi> StreamedSensor<'spi> {
+    /// Declare this [`StreamedSensor`] over the [`StreamServer`] and return the created
+    /// [`DecHandle`].
+    ///
+    /// [`StreamServer`]: StreamServer
+    /// [`StreamedSensor`]: StreamedSensor
+    /// [`DecHandle`]: DecHandle
+    fn declare(&self, stream: &StreamServer) -> Result<DecHandle, StreamError> {
+        let (name, format) = self.stream_format();
+        stream.declare(name, format)
+    }
+
+    /// Sample the [`StreamedSensor`], producing a [`Value`] which matches [`Dec`]s produced by
+    /// [`stream_format`].
+    ///
+    /// [`Dec`]: Dec
+    /// [`Value`]: Value
+    /// [`StreamedSensor`]: StreamedSensor
+    /// [`stream_format`]: StreamedSensor::stream_format
+    fn sample(&mut self) -> Result<Value, SpiError> {
+        /// Sum of all f32 values and the same within groups, not generally useful outside this
+        /// functon since it only handles the cases we care about here.
+        fn value_of(value: &Value) -> f32 {
+            match value {
+                Value::F32(v) => *v,
+                Value::Group(values) => values.iter().map(|v| value_of(v)).sum(),
+                _ => 0f32,
+            }
+        }
+
+        match self {
+            StreamedSensor::Individual { ads, .. } => Ok(Value::F32(ads.get()?)),
+            StreamedSensor::SumOf { components, .. } => {
+                let mut component_values: Vec<Value> =
+                    components.iter_mut().map(Self::sample).try_collect()?;
+                let sum = component_values.iter().map(value_of).sum();
+                component_values.insert(0, Value::F32(sum));
+                Ok(Value::Group(component_values))
+            }
+        }
+    }
+
+    /// Create a [`Dec`] and name for this [`StreamedSensor`] which will match created [`Value`]s
+    /// for publishing.
+    ///
+    /// [`Dec`]: Dec
+    /// [`Value`]: Value
+    /// [`StreamedSensor`]: StreamedSensor
+    fn stream_format(&self) -> (String, Dec) {
+        match self {
+            StreamedSensor::Individual { name, .. } => (name.clone(), Dec::F32),
+            StreamedSensor::SumOf { name, components } => {
+                let mut group_members: Vec<(String, Dec)> = vec![(name.clone(), Dec::F32)];
+
+                group_members.append(
+                    &mut components
+                        .iter()
+                        .map(StreamedSensor::stream_format)
+                        .collect(),
+                );
+
+                (name.clone(), Dec::Group(group_members))
+            }
+        }
+    }
+
+    /// Get this [`StreamedSensor`]'s name.
+    ///
+    /// [`StreamedSensor`]: StreamedSensor
+    fn name(&self) -> &str {
+        match self {
+            StreamedSensor::Individual { name, .. } => name,
+            StreamedSensor::SumOf { name, .. } => name,
+        }
     }
 }
 
-/// Performs a "best available" measurement, which tries to compensate for failed sensors. Errors
-/// are swallowed and logged rather that propogated, and then we try to compensate for the
-/// non-available value.
-#[cfg(not(feature = "sim"))]
-fn measure_scale<'spi, const N: usize>(load_cells: &[Ads1220<'spi>; N]) -> f32 {
-    let values: [f32; N] = load_cells.map(|lc| match lc.get() {
-        Ok(x) => x,
-        Err(e) => {
-            nile_common::error!(TAG, "Failed to measure load cell ({}): {}", lc.handle(), e);
-            f32::NAN
-        }
-    });
-
-    let succeeded = values.into_iter().filter(|x| x.is_finite()).count();
-    values.into_iter().filter(|x| x.is_finite()).sum::<f32>()
-        * (load_cells.len() as f32 / succeeded as f32)
-}
-
-/// Measure the given pressure transducers, replacing failures with [`f32::NAN`].
+/// Initialize an individual sensor according to the given [`SensorConfig`].
 ///
-/// [`f32::NAN`]: f32::NAN
+/// [`SensorConfig`]: SensorConfig
 #[cfg(not(feature = "sim"))]
-fn measure_pressure_transducers<'spi, const N: usize>(
-    pressure_transducers: &[Ads1220<'spi>; N],
-) -> [f32; N] {
-    pressure_transducers.map(|pt| match pt.get() {
-        Ok(x) => x,
-        Err(e) => {
-            nile_common::error!(
-                TAG,
-                "Failed to measure pressure transducer ({}): {}",
-                pt.handle(),
-                e
-            );
-            f32::NAN
+fn init_sensor<'spi>(
+    stream: &StreamServer,
+    spi: &'spi SpiChipSelect,
+    config: SensorConfig,
+) -> Result<StreamedSensor<'spi>, SpiError> {
+    match config {
+        SensorConfig::Individual {
+            name,
+            sensor_type,
+            zero_point,
+            scale,
+            port,
+        } => {
+            let config = match sensor_type {
+                SensorType::LoadCell => ads_config_lc(),
+                SensorType::PressureTransducer => ads_config_pt(),
+            };
+
+            // let handle = stream.declare(name, Dec::F32).unwrap();
+            let ads = Ads1220::open(spi, port_number_spi_handle(port), config)
+                .unwrap()
+                .with_zero(zero_point)
+                .with_scale(scale);
+
+            Ok(StreamedSensor::Individual { name, ads })
         }
-    })
-}
 
-/// Produce the format for [`StandState`] values.
-///
-/// [`StandState`]: StandState
-pub fn stand_state_format() -> Dec {
-    Dec::Record(vec![
-        (
-            "Oxodizer Back Pressure (Oxodizer PT0) (PSIG)".to_string(),
-            Dec::F32,
-        ),
-        (
-            "Oxodizer Run Pressure (Oxodizer PT1) (PSIG)".to_string(),
-            Dec::F32,
-        ),
-        (
-            "Oxodizer Fill Pressure (Oxodizer PT2) (PSIG)".to_string(),
-            Dec::F32,
-        ),
-        (
-            "Oxodizer Weight (Oxodizer LC0 + Oxodizer LC1) (lbs)".to_string(),
-            Dec::F32,
-        ),
-        ("Fuel Back Pressure (Fuel PT0) (PSIG)".to_string(), Dec::F32),
-        ("Fuel Run Pressure (Fuel PT1) (PSIG)".to_string(), Dec::F32),
-        (
-            "Fuel Weight (Fuel LC0 + Fuel LC1) (lbs)".to_string(),
-            Dec::F32,
-        ),
-        (
-            "Thrust Weight (Thrust LC0 + Thrust LC1 + Thrust LC2) (lbs)".to_string(),
-            Dec::F32,
-        ),
-    ])
-}
+        SensorConfig::SumOf { name, components } => {
+            let components = components
+                .into_iter()
+                .map(|config| init_sensor(stream, spi, config))
+                .try_collect()?;
 
-impl Into<Value> for StandState {
-    fn into(self) -> Value {
-        Value::Record(vec![
-            Value::F32(self.oxodizer_pressures[0]),
-            Value::F32(self.oxodizer_pressures[1]),
-            Value::F32(self.oxodizer_pressures[2]),
-            Value::F32(self.oxodizer_weight),
-            Value::F32(self.fuel_pressures[0]),
-            Value::F32(self.fuel_pressures[1]),
-            Value::F32(self.fuel_weight),
-            Value::F32(self.thrust_weight),
-        ])
+            Ok(StreamedSensor::SumOf { name, components })
+        }
     }
 }
