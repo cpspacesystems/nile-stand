@@ -123,8 +123,11 @@ fn run_stand_sim(
     stream_server: &sync::LazyLock<stream::server::StreamServer>,
     mut command_server: command::server::CommandServer<SingleClientTcpListener>,
 ) {
+    const COMMAND_PERIOD: Duration = Duration::from_millis(10);
+
     let mut total_updates = 0;
     let mut last_print = time::MonoTime::now().unwrap_or_default();
+    let mut last_command_handle = time::MonoTime::now().unwrap_or_default();
 
     let decs = declare_spoof(stream_server);
 
@@ -140,12 +143,18 @@ fn run_stand_sim(
 
         spoof(&decs, stream_server);
 
-        if let Err(e) = command_server.handle_next_command(|command: command::controls::Control| {
-            const TAG: &'static str = "Command Handler";
-            nile_common::info!(TAG, "Got command: {:?}", command);
-            Ok(command::CommandResponseKind::Success)
-        }) {
-            nile_common::error!(TAG, "Error running command handler: {}", e);
+        if last_command_handle.since().unwrap() >= COMMAND_PERIOD {
+            if let Err(e) =
+                command_server.handle_next_command(|command: command::controls::Control| {
+                    const TAG: &'static str = "Command Handler";
+                    nile_common::info!(TAG, "Got command: {:?}", command);
+                    Ok(command::CommandResponseKind::Success)
+                })
+            {
+                nile_common::error!(TAG, "Error running command handler: {}", e);
+            }
+
+            last_command_handle = time::MonoTime::now().unwrap();
         }
 
         total_updates += 1;
