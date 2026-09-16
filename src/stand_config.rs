@@ -42,7 +42,7 @@ pub fn read_config() -> io::Result<StandConfig> {
 }
 
 /// Parent structure holding all configs of individual sensors.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct StandConfig {
     pub stream_port: u16,
     pub command_port: u16,
@@ -51,7 +51,7 @@ pub struct StandConfig {
 
 /// A single publishing unit, this can be a single sensor or a combination who work in tandom to
 /// produce a single measurement.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum SensorConfig {
     /// Produce a single measurement directly from the sensor.
     Individual {
@@ -210,5 +210,18 @@ impl Default for StandConfig {
                 },
             ],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::stand_config::StandConfig;
+
+    #[test]
+    fn config_ron_roundtrip() {
+        let config = StandConfig::default();
+        let ron_text = ron::to_string(&config).unwrap();
+        let de_config: StandConfig = ron::from_str(&ron_text).unwrap();
+        assert_eq!(config, de_config);
     }
 }
