@@ -1,5 +1,6 @@
 //! Manual chip selection for SPI using GPIO pins.
 
+#![cfg(target_family = "unix")]
 #![cfg(not(feature = "sim"))]
 
 use gpio_cdev::{Chip, LineHandle, LineRequestFlags};

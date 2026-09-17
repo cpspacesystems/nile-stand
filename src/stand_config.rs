@@ -1,10 +1,10 @@
 //! Dynamic configuration of sensors on the NILE stand.
 
+use serde::{Deserialize, Serialize};
 use std::{fs, io};
 
 #[cfg(not(feature = "sim"))]
 use crate::chip_select::SpiDeviceHandle;
-use serde::{Deserialize, Serialize};
 
 pub const TAG: &'static str = "Config";
 
