@@ -12,6 +12,7 @@ use std::{process::exit, sync, time};
 mod chip_select;
 mod drivers;
 mod i2c;
+mod info;
 mod sensors;
 mod stand;
 mod stand_config;
@@ -19,6 +20,9 @@ mod stand_config;
 const TAG: &'static str = "Main";
 
 fn main() {
+    info::print_info();
+    nile_common::print_info();
+
     // Still output basic logs before we start the server, may wish to start file logging now too.
     log::set_global_target(&TerminalTarget);
 
@@ -36,6 +40,22 @@ fn main() {
         sync::LazyLock::new(|| log::compile(log::target(), &*LOG_FILE));
 
     log::set_global_target(&*PRE_LOG_TARGET);
+
+    nile_common::info!(
+        TAG,
+        "NILE Stand Version {}.{}.{}",
+        info::VERSION_MAJOR,
+        info::VERSION_MINOR,
+        info::VERSION_PATCH
+    );
+
+    nile_common::info!(
+        TAG,
+        "NILE Common Version {}.{}.{}",
+        nile_common::VERSION_MAJOR,
+        nile_common::VERSION_MINOR,
+        nile_common::VERSION_PATCH
+    );
 
     // Open our configuration, our next steps need it, must be static for stream initialization
     // since we use the stream as a log target and log targets must be static.
@@ -76,6 +96,14 @@ fn main() {
         sync::LazyLock::new(|| log::compile(log::target(), &*STREAM_SERVER));
 
     log::set_global_target(&*LOG_TARGET);
+
+    if let Err(e) = info::publish_version(&STREAM_SERVER) {
+        nile_common::error!(TAG, "Failed to publish version info: {}", e);
+    }
+
+    if let Err(e) = info::publish_nile_common_version(&STREAM_SERVER) {
+        nile_common::error!(TAG, "Failed to publish version info: {}", e);
+    }
 
     // Bind locally if the peer-to-peer address fails.
     let command_addresses = [
