@@ -1,20 +1,22 @@
 //! Highest level call that actually starts the stand's job, including simulation modes.
 
 // common imports
+use crate::stand_config::StandConfig;
 use nile_common::{
-    command::{self, server::SingleClientTcpListener},
-    stream, time,
+    command::{
+        self,
+        server::{CommandServer, SingleClientTcpListener},
+    },
+    stream::server::StreamServer,
+    time,
 };
-use std::{process::exit, sync, time::Duration};
+use std::{process::exit, time::Duration};
 
 // real stand imports
 #[cfg(not(feature = "sim"))]
-use crate::{chip_select::SpiChipSelect, drivers::dsub, i2c, sensors, stand_config::StandConfig};
+use crate::{chip_select::SpiChipSelect, drivers::dsub, i2c, sensors};
 #[cfg(not(feature = "sim"))]
-use std::{
-    fs,
-    sync::{Arc, RwLock},
-};
+use std::sync::{Arc, RwLock};
 
 // simulation imports
 #[cfg(feature = "sim")]
@@ -30,28 +32,27 @@ const PRINT_PERIOD: Duration = Duration::from_secs(5);
 /// Run the stand, differing to the selected cargo feature to determine if we are running a
 /// simulation stand or a real stand.
 pub fn run_stand(
-    stream_server: &sync::LazyLock<stream::server::StreamServer>,
-    command_server: command::server::CommandServer<SingleClientTcpListener>,
+    config: &StandConfig,
+    stream_server: &StreamServer,
+    command_server: CommandServer<SingleClientTcpListener>,
 ) {
     #[cfg(feature = "sim")]
-    run_stand_sim(stream_server, command_server);
+    run_stand_sim(config, stream_server, command_server);
 
     #[cfg(not(feature = "sim"))]
-    run_stand_real(stream_server, command_server);
+    run_stand_real(config, stream_server, command_server);
 }
 
 /// Run a real stand and actually perform sensor I/O.
 #[cfg(not(feature = "sim"))]
 fn run_stand_real(
-    stream_server: &sync::LazyLock<stream::server::StreamServer>,
-    mut command_server: command::server::CommandServer<SingleClientTcpListener>,
+    config: &StandConfig,
+    stream_server: &StreamServer,
+    mut command_server: CommandServer<SingleClientTcpListener>,
 ) {
     const I2C_BUS: &'static str = "/dev/i2c-2";
     const GPIO_CHIP: &'static str = "/dev/gpiochip0";
     const SPI_DEVICE: &'static str = "/dev/spidev0.0";
-
-    let config_text = fs::read_to_string("config.toml").unwrap();
-    let config: StandConfig = ron::from_str(&config_text).unwrap();
 
     let i2c = Arc::new(RwLock::new(match i2c::Bus::open(I2C_BUS) {
         Ok(i2c) => {
@@ -120,8 +121,9 @@ fn run_stand_real(
 /// Run the sim/spoof stand.
 #[cfg(feature = "sim")]
 fn run_stand_sim(
-    stream_server: &sync::LazyLock<stream::server::StreamServer>,
-    mut command_server: command::server::CommandServer<SingleClientTcpListener>,
+    config: &StandConfig,
+    stream_server: &StreamServer,
+    mut command_server: CommandServer<SingleClientTcpListener>,
 ) {
     const COMMAND_PERIOD: Duration = Duration::from_millis(10);
 
@@ -178,9 +180,7 @@ fn run_stand_sim(
 }
 
 #[cfg(feature = "sim")]
-fn declare_spoof(
-    stream_server: &sync::LazyLock<stream::server::StreamServer>,
-) -> Vec<(DecHandle, Dec)> {
+fn declare_spoof(stream_server: &StreamServer) -> Vec<(DecHandle, Dec)> {
     let decs = [
         ("Oxodizer Tank Pressure (PSIG)".to_string(), Dec::F32),
         ("Fuel Tank Pressure (PSIG)".to_string(), Dec::F32),
@@ -229,7 +229,7 @@ fn declare_spoof(
 }
 
 #[cfg(feature = "sim")]
-fn spoof(decs: &[(DecHandle, Dec)], stream_server: &sync::LazyLock<stream::server::StreamServer>) {
+fn spoof(decs: &[(DecHandle, Dec)], stream_server: &StreamServer) {
     for (handle, format) in decs {
         let value = create_spoof_value(format);
 

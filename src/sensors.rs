@@ -56,13 +56,13 @@ pub struct Sensors<'spi> {
 ///
 /// This function may fail, but exits the program on doing so.
 pub fn init_sensors<'spi>(
-    config: StandConfig,
+    config: &StandConfig,
     spi: &'spi SpiChipSelect,
     stream: &StreamServer,
 ) -> Sensors<'spi> {
     let mut sensor_map: BTreeMap<DecHandle, StreamedSensor<'spi>> = BTreeMap::new();
 
-    for sensor_config in config.sensors {
+    for sensor_config in config.sensors.iter() {
         let sensor = match init_sensor(stream, spi, sensor_config.clone()) {
             Ok(s) => s,
             Err(e) => {
@@ -98,6 +98,9 @@ pub fn init_sensors<'spi>(
 }
 
 impl<'spi> Sensors<'spi> {
+    /// Sample each sensor and publish it over the given [`StreamServer`].
+    ///
+    /// [`StreamServer`]: StreamServer
     pub fn sample(&mut self, stream: &StreamServer) {
         for (dec_handle, streamed_sensor) in self.sensor_map.iter_mut() {
             let sample = match streamed_sensor.sample() {

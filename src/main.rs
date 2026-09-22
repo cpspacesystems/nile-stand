@@ -121,5 +121,5 @@ fn main() {
         };
 
     nile_common::info!(TAG, "Starting stand ...");
-    run_stand(&STREAM_SERVER, command_server);
+    run_stand(&CONFIG, &STREAM_SERVER, command_server);
 }
