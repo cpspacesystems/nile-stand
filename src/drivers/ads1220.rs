@@ -45,10 +45,6 @@ impl<'spi> Ads1220<'spi> {
         })
     }
 
-    pub fn handle(&self) -> SpiDeviceHandle {
-        self.handle
-    }
-
     /// Replace the "zero" value. This is used when calling [`Ads1220::get`] to set what _voltage_
     /// represents zero real world units.
     ///

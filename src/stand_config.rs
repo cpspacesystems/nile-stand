@@ -3,9 +3,6 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, io};
 
-#[cfg(not(feature = "sim"))]
-use crate::chip_select::SpiDeviceHandle;
-
 pub const TAG: &'static str = "Config";
 
 pub const CONFIG_FILE_NAME: &'static str = "NILE Stand Config.ron";
@@ -95,12 +92,6 @@ impl SensorConfig {
 pub enum SensorType {
     LoadCell,
     PressureTransducer,
-}
-
-/// Get a device handle from a port number.
-#[cfg(not(feature = "sim"))]
-pub const fn port_number_spi_handle(port: u16) -> SpiDeviceHandle {
-    unimplemented!()
 }
 
 impl Default for StandConfig {

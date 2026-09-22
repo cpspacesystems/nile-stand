@@ -98,6 +98,13 @@ impl SpiDeviceHandle {
     pub const fn new(offset: u32) -> Self {
         SpiDeviceHandle { offset }
     }
+
+    /// Create a new [`SpiDeviceHandle`] for a device on the given sensor port.
+    ///
+    /// [`SpiDeviceHandle`]: SpiDeviceHandle
+    pub const fn from_port_number(port: u16) -> Option<SpiDeviceHandle> {
+        Some(SpiDeviceHandle::new(port as _))
+    }
 }
 
 impl Display for SpiDeviceHandle {
@@ -131,6 +138,9 @@ pub enum SpiError {
 
     /// Failure to lock, i.e. resource busy.
     LockFailure,
+
+    /// Device does not exist.
+    NoDevice(String),
 }
 
 impl Display for SpiError {
@@ -139,6 +149,7 @@ impl Display for SpiError {
             SpiError::Gpio(gpio_err) => write!(f, "GPIO Error: {}", gpio_err),
             SpiError::Io(io_err) => write!(f, "I/O Error: {}", io_err),
             SpiError::LockFailure => write!(f, "Failed to lock `RwLock`"),
+            SpiError::NoDevice(s) => write!(f, "Device does not exist: {s}"),
         }
     }
 }

@@ -3,9 +3,9 @@
 #![cfg(not(feature = "sim"))]
 
 use crate::{
-    chip_select::{SpiChipSelect, SpiError},
+    chip_select::{SpiChipSelect, SpiDeviceHandle, SpiError},
     drivers::ads1220::{self, Ads1220, ConfigOptions},
-    stand_config::{SensorConfig, SensorType, StandConfig, port_number_spi_handle},
+    stand_config::{SensorConfig, SensorType, StandConfig},
 };
 use nile_common::stream::{
     raw::{Dec, DecHandle, StreamError, Value},
@@ -240,8 +240,17 @@ fn init_sensor<'spi>(
                 SensorType::PressureTransducer => ads_config_pt(),
             };
 
-            // let handle = stream.declare(name, Dec::F32).unwrap();
-            let ads = Ads1220::open(spi, port_number_spi_handle(port), config)
+            let handle = match SpiDeviceHandle::from_port_number(port) {
+                Some(p) => p,
+                None => {
+                    return Err(SpiError::NoDevice(format!(
+                        "Device for port {} does not exist",
+                        port
+                    )));
+                }
+            };
+
+            let ads = Ads1220::open(spi, handle, config)
                 .unwrap()
                 .with_zero(zero_point)
                 .with_scale(scale);

@@ -16,7 +16,11 @@ use std::{process::exit, time::Duration};
 #[cfg(not(feature = "sim"))]
 use crate::{chip_select::SpiChipSelect, drivers::dsub, i2c, sensors};
 #[cfg(not(feature = "sim"))]
-use std::sync::{Arc, RwLock};
+use std::{
+    fmt::Display,
+    path::Path,
+    sync::{Arc, RwLock},
+};
 
 // simulation imports
 #[cfg(feature = "sim")]
@@ -54,44 +58,9 @@ fn run_stand_real(
     const GPIO_CHIP: &'static str = "/dev/gpiochip0";
     const SPI_DEVICE: &'static str = "/dev/spidev0.0";
 
-    let i2c = Arc::new(RwLock::new(match i2c::Bus::open(I2C_BUS) {
-        Ok(i2c) => {
-            nile_common::info!(TAG, "Opened I2C bus '{I2C_BUS}'.");
-            i2c
-        }
-
-        Err(e) => {
-            nile_common::critical!(TAG, "Could not open I2C: {}", e);
-            exit(1);
-        }
-    }));
-
-    let dsub_controller = match dsub::NileDsubController::open(i2c.clone()) {
-        Ok(dsub) => {
-            nile_common::info!(TAG, "Connected to NILE DSUB Controller.");
-            dsub
-        }
-
-        Err(e) => {
-            nile_common::critical!(TAG, "Could not open NILE DSUB Controller: {}", e);
-            exit(1);
-        }
-    };
-
-    let spi = match SpiChipSelect::open(SPI_DEVICE, GPIO_CHIP) {
-        Ok(spi) => {
-            nile_common::info!(
-                TAG,
-                "Started SPI bus using '{SPI_DEVICE}' for SPI and '{GPIO_CHIP}' for chip select."
-            );
-            spi
-        }
-
-        Err(e) => {
-            nile_common::critical!(TAG, "Failed to open SPI chip select: {}", e);
-            exit(1);
-        }
-    };
+    let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
+    let _dsub_controller = init_dsub(i2c);
+    let spi = init_spi(SPI_DEVICE, GPIO_CHIP);
 
     let mut sensors = sensors::init_sensors(config, &spi, stream_server);
 
@@ -121,7 +90,7 @@ fn run_stand_real(
 /// Run the sim/spoof stand.
 #[cfg(feature = "sim")]
 fn run_stand_sim(
-    config: &StandConfig,
+    _config: &StandConfig,
     stream_server: &StreamServer,
     mut command_server: CommandServer<SingleClientTcpListener>,
 ) {
@@ -176,6 +145,64 @@ fn run_stand_sim(
         };
 
         thread::sleep(sleep_time);
+    }
+}
+
+/// Initialize I2C, logging and exiting on errors.
+#[cfg(not(feature = "sim"))]
+fn init_i2c<P>(path: P) -> i2c::Bus
+where
+    P: AsRef<Path> + Display,
+{
+    match i2c::Bus::open(path.as_ref()) {
+        Ok(i2c) => {
+            nile_common::info!(TAG, "Opened I2C bus '{path}'.");
+            i2c
+        }
+
+        Err(e) => {
+            nile_common::critical!(TAG, "Could not open I2C: {}", e);
+            exit(1);
+        }
+    }
+}
+
+/// Initialize DSUB, logging and exiting on errors.
+#[cfg(not(feature = "sim"))]
+fn init_dsub(i2c: Arc<RwLock<i2c::Bus>>) -> dsub::NileDsubController {
+    match dsub::NileDsubController::open(i2c.clone()) {
+        Ok(dsub) => {
+            nile_common::info!(TAG, "Connected to NILE DSUB Controller.");
+            dsub
+        }
+
+        Err(e) => {
+            nile_common::critical!(TAG, "Could not open NILE DSUB Controller: {}", e);
+            exit(1);
+        }
+    }
+}
+
+/// Initialize SPI, logging and exiting on errors.
+#[cfg(not(feature = "sim"))]
+fn init_spi<P1, P2>(spi_device: P1, gpio_chip: P2) -> SpiChipSelect
+where
+    P1: AsRef<Path> + Display,
+    P2: AsRef<Path> + Display,
+{
+    match SpiChipSelect::open(spi_device.as_ref(), gpio_chip.as_ref()) {
+        Ok(spi) => {
+            nile_common::info!(
+                TAG,
+                "Started SPI bus using '{spi_device}' for SPI and '{gpio_chip}' for chip select."
+            );
+            spi
+        }
+
+        Err(e) => {
+            nile_common::critical!(TAG, "Failed to open SPI chip select: {}", e);
+            exit(1);
+        }
     }
 }
 
