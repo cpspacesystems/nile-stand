@@ -224,28 +224,28 @@ fn functionality_present(funcs: usize, f: Functionality) -> bool {
 }
 
 fn log_functionality_summary(funcs: usize) {
-    nile_common::debug!(TAG, "I2C Bus functionalities:");
-    nile_common::debug!(
+    nile_common::info!(TAG, "I2C Bus functionalities:");
+    nile_common::info!(
         TAG,
         "\tI2C: {}",
         functionality_present(funcs, Functionality::I2c)
     );
-    nile_common::debug!(
+    nile_common::info!(
         TAG,
         "\tTen bit addresses: {}",
         functionality_present(funcs, Functionality::TenBitAddress)
     );
-    nile_common::debug!(
+    nile_common::info!(
         TAG,
         "\tProtocol mangling: {}",
         functionality_present(funcs, Functionality::ProtocolMangling)
     );
-    nile_common::debug!(
+    nile_common::info!(
         TAG,
         "\tNo start: {}",
         functionality_present(funcs, Functionality::NoStart)
     );
-    nile_common::debug!(
+    nile_common::info!(
         TAG,
         "\tSlave: {}",
         functionality_present(funcs, Functionality::Slave)
