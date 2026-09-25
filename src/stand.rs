@@ -70,17 +70,19 @@ fn run_stand_real(
     let mut sensors = sensors::init_sensors(config, &spi, stream_server);
     let command_join_handle = commands::spawn_command_handler(command_server, dsub_controller);
 
-    let sigterm = Arc::new(AtomicBool::new(false));
+    let signaled_exit = Arc::new(AtomicBool::new(false));
 
-    if let Err(e) = signal_hook::flag::register(signal_hook::consts::SIGTERM, sigterm.clone()) {
-        nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
-        exit(1);
+    for sig in signal_hook::consts::TERM_SIGNALS {
+        if let Err(e) = signal_hook::flag::register(*sig, signaled_exit.clone()) {
+            nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
+            exit(1);
+        }
     }
 
     let mut last_print = time::MonoTime::now().unwrap_or_default();
     let mut total_updates = 0;
 
-    while sigterm.load(std::sync::atomic::Ordering::Acquire) {
+    while !signaled_exit.load(std::sync::atomic::Ordering::Relaxed) {
         sensors.sample(stream_server);
 
         if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
@@ -111,14 +113,16 @@ fn run_stand_sim(
 
     let decs = declare_spoof(stream_server);
 
-    let sigterm = Arc::new(AtomicBool::new(false));
+    let signaled_exit = Arc::new(AtomicBool::new(false));
 
-    if let Err(e) = signal_hook::flag::register(signal_hook::consts::SIGTERM, sigterm.clone()) {
-        nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
-        exit(1);
+    for sig in signal_hook::consts::TERM_SIGNALS {
+        if let Err(e) = signal_hook::flag::register(*sig, signaled_exit.clone()) {
+            nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
+            exit(1);
+        }
     }
 
-    while sigterm.load(std::sync::atomic::Ordering::Acquire) {
+    while !signaled_exit.load(std::sync::atomic::Ordering::Relaxed) {
         let start_time = match time::MonoTime::now() {
             Err(e) => {
                 nile_common::critical!(TAG, "Could not get `MonoTime`: {}", e);
@@ -162,6 +166,8 @@ fn run_stand_sim(
 
         thread::sleep(sleep_time);
     }
+
+    nile_common::info!(TAG, "Exiting ...");
 }
 
 /// Initialize I2C, logging and exiting on errors.
