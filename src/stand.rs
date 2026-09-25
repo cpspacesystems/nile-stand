@@ -2,31 +2,42 @@
 
 // common imports
 use crate::stand_config::StandConfig;
-use nile_common::command;
 use nile_common::{
     command::server::{CommandServer, SingleClientTcpListener},
     stream::server::StreamServer,
     time,
 };
-use std::{process::exit, time::Duration};
+use std::{
+    process::exit,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
 
 // real stand imports
 #[cfg(not(feature = "sim"))]
+use crate::commands;
+#[cfg(not(feature = "sim"))]
 use crate::{chip_select::SpiChipSelect, drivers::dsub, i2c, sensors};
 #[cfg(not(feature = "sim"))]
-use std::{
-    fmt::Display,
-    path::Path,
-    sync::{Arc, RwLock},
-};
+use std::{fmt::Display, path::Path, sync::RwLock};
 
 // simulation imports
 #[cfg(feature = "sim")]
-use nile_common::stream::raw::{Dec, DecHandle, Value};
+use nile_common::{
+    command,
+    stream::raw::{Dec, DecHandle, Value},
+};
 #[cfg(feature = "sim")]
 use std::thread;
 
 const TAG: &'static str = "Stand";
+
+#[cfg(not(feature = "sim"))]
+const I2C_BUS: &'static str = "/dev/i2c-1";
+#[cfg(not(feature = "sim"))]
+const GPIO_CHIP: &'static str = "/dev/gpiochip0";
+#[cfg(not(feature = "sim"))]
+const SPI_DEVICE: &'static str = "/dev/spidev0.0";
 
 /// Period between printing basic info about the sampling.
 const PRINT_PERIOD: Duration = Duration::from_secs(5);
@@ -50,57 +61,40 @@ pub fn run_stand(
 fn run_stand_real(
     config: &StandConfig,
     stream_server: &StreamServer,
-    mut command_server: CommandServer<SingleClientTcpListener>,
+    command_server: CommandServer<SingleClientTcpListener>,
 ) {
-    const I2C_BUS: &'static str = "/dev/i2c-1";
-    const GPIO_CHIP: &'static str = "/dev/gpiochip0";
-    const SPI_DEVICE: &'static str = "/dev/spidev0.0";
-
-    let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
-    let _dsub_controller = init_dsub(i2c);
     let spi = init_spi(SPI_DEVICE, GPIO_CHIP);
+    let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
+    let dsub_controller = init_dsub(i2c);
 
     let mut sensors = sensors::init_sensors(config, &spi, stream_server);
+    let command_join_handle = commands::spawn_command_handler(command_server, dsub_controller);
 
-    // let ads = ads1220::Ads1220::open(
-    //     &spi,
-    //     SpiDeviceHandle::from_gpio_offset(25).expect("GPIO Offset 25 is a CS pin."),
-    //     sensors::ads_config_lc(),
-    // )
-    // .unwrap();
+    let sigterm = Arc::new(AtomicBool::new(false));
 
-    // let handle_raw = stream_server
-    //     .declare(
-    //         "ADS Value (Raw)".to_string(),
-    //         nile_common::stream::raw::Dec::I32,
-    //     )
-    //     .unwrap();
+    if let Err(e) = signal_hook::flag::register(signal_hook::consts::SIGTERM, sigterm.clone()) {
+        nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
+        exit(1);
+    }
 
-    let mut total_updates = 0;
     let mut last_print = time::MonoTime::now().unwrap_or_default();
+    let mut total_updates = 0;
 
-    loop {
-        if let Err(e) = command_server.handle_next_command(|command: command::controls::Control| {
-            const TAG: &'static str = "Command Handler";
-            nile_common::info!(TAG, "Got command: {:?}", command);
-            Ok(command::CommandResponseKind::Success)
-        }) {
-            nile_common::error!(TAG, "Error running command handler: {}", e);
-        }
-
+    while sigterm.load(std::sync::atomic::Ordering::Acquire) {
         sensors.sample(stream_server);
-
-        // let value_raw = ads.get_raw().unwrap();
-        // stream_server
-        //     .update(handle_raw, nile_common::stream::raw::Value::I32(value_raw))
-        //     .unwrap();
-
-        total_updates += 1;
 
         if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
             nile_common::info!(TAG, "Produced {} total updates", total_updates);
             last_print = time::MonoTime::now().unwrap_or_default();
         }
+
+        total_updates += 1;
+    }
+
+    nile_common::info!(TAG, "Exiting ...");
+
+    if let Err(e) = command_join_handle.join() {
+        nile_common::error!(TAG, "Failed to join command handler thread: {:?}", e);
     }
 }
 
@@ -111,15 +105,20 @@ fn run_stand_sim(
     stream_server: &StreamServer,
     mut command_server: CommandServer<SingleClientTcpListener>,
 ) {
-    const COMMAND_PERIOD: Duration = Duration::from_millis(10);
-
     let mut total_updates = 0;
     let mut last_print = time::MonoTime::now().unwrap_or_default();
     let mut last_command_handle = time::MonoTime::now().unwrap_or_default();
 
     let decs = declare_spoof(stream_server);
 
-    loop {
+    let sigterm = Arc::new(AtomicBool::new(false));
+
+    if let Err(e) = signal_hook::flag::register(signal_hook::consts::SIGTERM, sigterm.clone()) {
+        nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
+        exit(1);
+    }
+
+    while sigterm.load(std::sync::atomic::Ordering::Acquire) {
         let start_time = match time::MonoTime::now() {
             Err(e) => {
                 nile_common::critical!(TAG, "Could not get `MonoTime`: {}", e);
@@ -131,7 +130,7 @@ fn run_stand_sim(
 
         spoof(&decs, stream_server);
 
-        if last_command_handle.since().unwrap() >= COMMAND_PERIOD {
+        if last_command_handle.since().unwrap() >= Duration::from_millis(20) {
             if let Err(e) =
                 command_server.handle_next_command(|command: command::controls::Control| {
                     const TAG: &'static str = "Command Handler";

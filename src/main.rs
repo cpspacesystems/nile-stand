@@ -11,6 +11,7 @@ use nile_common::{
 use std::{process::exit, sync, time};
 
 mod chip_select;
+mod commands;
 mod drivers;
 mod i2c;
 mod info;
