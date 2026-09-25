@@ -223,6 +223,7 @@ where
     }
 }
 
+/// Declare stream values for spoofing the stand.
 #[cfg(feature = "sim")]
 fn declare_spoof(stream_server: &StreamServer) -> Vec<(DecHandle, Dec)> {
     let decs = [
@@ -272,6 +273,9 @@ fn declare_spoof(stream_server: &StreamServer) -> Vec<(DecHandle, Dec)> {
     ret
 }
 
+/// Spoof values declared by [`declare_spoof`], filling them with random values.
+///
+/// [`declare_spoof`]: declare_spoof
 #[cfg(feature = "sim")]
 fn spoof(decs: &[(DecHandle, Dec)], stream_server: &StreamServer) {
     for (handle, format) in decs {
@@ -283,6 +287,10 @@ fn spoof(decs: &[(DecHandle, Dec)], stream_server: &StreamServer) {
     }
 }
 
+/// Create a random [`Value`] for the given [`Dec`].
+///
+/// [`Dec`]: Dec
+/// [`Value`]: Value
 #[cfg(feature = "sim")]
 fn create_spoof_value(dec: &Dec) -> Value {
     match dec {
