@@ -65,7 +65,7 @@ pub enum SensorConfig {
         scale: f32,
 
         /// The port number that this sensor is plugged into.
-        port: u16,
+        port: u32,
     },
 
     /// Take a sum of multiple measurements to produce one measurement.
@@ -78,6 +78,7 @@ pub enum SensorConfig {
     },
 }
 
+#[cfg(not(feature = "sim"))]
 impl SensorConfig {
     /// Get the name of the sensor.
     pub fn name(&self) -> &str {

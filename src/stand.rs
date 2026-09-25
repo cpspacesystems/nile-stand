@@ -2,11 +2,9 @@
 
 // common imports
 use crate::stand_config::StandConfig;
+use nile_common::command;
 use nile_common::{
-    command::{
-        self,
-        server::{CommandServer, SingleClientTcpListener},
-    },
+    command::server::{CommandServer, SingleClientTcpListener},
     stream::server::StreamServer,
     time,
 };
@@ -54,7 +52,7 @@ fn run_stand_real(
     stream_server: &StreamServer,
     mut command_server: CommandServer<SingleClientTcpListener>,
 ) {
-    const I2C_BUS: &'static str = "/dev/i2c-2";
+    const I2C_BUS: &'static str = "/dev/i2c-1";
     const GPIO_CHIP: &'static str = "/dev/gpiochip0";
     const SPI_DEVICE: &'static str = "/dev/spidev0.0";
 
@@ -63,6 +61,20 @@ fn run_stand_real(
     let spi = init_spi(SPI_DEVICE, GPIO_CHIP);
 
     let mut sensors = sensors::init_sensors(config, &spi, stream_server);
+
+    // let ads = ads1220::Ads1220::open(
+    //     &spi,
+    //     SpiDeviceHandle::from_gpio_offset(25).expect("GPIO Offset 25 is a CS pin."),
+    //     sensors::ads_config_lc(),
+    // )
+    // .unwrap();
+
+    // let handle_raw = stream_server
+    //     .declare(
+    //         "ADS Value (Raw)".to_string(),
+    //         nile_common::stream::raw::Dec::I32,
+    //     )
+    //     .unwrap();
 
     let mut total_updates = 0;
     let mut last_print = time::MonoTime::now().unwrap_or_default();
@@ -77,6 +89,11 @@ fn run_stand_real(
         }
 
         sensors.sample(stream_server);
+
+        // let value_raw = ads.get_raw().unwrap();
+        // stream_server
+        //     .update(handle_raw, nile_common::stream::raw::Value::I32(value_raw))
+        //     .unwrap();
 
         total_updates += 1;
 

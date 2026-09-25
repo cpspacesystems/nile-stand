@@ -16,33 +16,38 @@ use std::collections::BTreeMap;
 const TAG: &'static str = "Sensors";
 
 /// Config for pressure transducers.
-fn ads_config_pt() -> ads1220::Config {
+pub fn ads_config_pt() -> ads1220::ConfigOptions {
     ads1220::ConfigOptions {
         mux: ads1220::Mux::Compare0ToAVSS,
         gain: ads1220::Gain::Gain1,
         bypass_pga: true,
 
-        mode_and_rate: ads1220::OperatingModeAndRate::TurboMode(ads1220::TurboModeRate::Rate1200),
+        mode_and_rate: ads1220::OperatingModeAndRate::TurboMode(ads1220::TurboModeRate::Rate2000),
         conversion_mode: ads1220::ConversionMode::ContinuousConversion,
+
+        drdy_mode: ads1220::DataReadyMode::UseDoutDrdyAndDrdy,
 
         ..ConfigOptions::default()
     }
-    .into()
 }
 
 /// Config for load cells.
-fn ads_config_lc() -> ads1220::Config {
+pub fn ads_config_lc() -> ads1220::ConfigOptions {
     ads1220::ConfigOptions {
-        mux: ads1220::Mux::Compare0To3,
+        mux: ads1220::Mux::Compare1To0,
         gain: ads1220::Gain::Gain1,
         bypass_pga: true,
 
-        mode_and_rate: ads1220::OperatingModeAndRate::TurboMode(ads1220::TurboModeRate::Rate1200),
+        mode_and_rate: ads1220::OperatingModeAndRate::TurboMode(ads1220::TurboModeRate::Rate2000),
         conversion_mode: ads1220::ConversionMode::ContinuousConversion,
+
+        voltage_ref: ads1220::VoltageReference::DedicatedExternalReference,
+        switch: ads1220::PowerSwitchConfig::AlwaysOpen,
+
+        drdy_mode: ads1220::DataReadyMode::UseDoutDrdyAndDrdy,
 
         ..ConfigOptions::default()
     }
-    .into()
 }
 
 /// Complete set of sensors on the NILE Stand, according to configuration.

@@ -1,4 +1,5 @@
 #![feature(iterator_try_collect)]
+#![feature(array_try_map)]
 
 use crate::stand::run_stand;
 use core::net;

@@ -9,15 +9,21 @@
 
 use crate::chip_select::{SpiChipSelect, SpiDevice, SpiDeviceHandle, SpiError};
 use spidev::SpidevTransfer;
-use std::fmt::Debug;
+use std::{fmt::Debug, thread, time::Duration};
 
+const TAG: &'static str = "ADS1220";
+
+/// Type representing a handle to a configured and "open" ADS1220.
 #[derive(Copy, Clone)]
 pub struct Ads1220<'spi> {
     bus: &'spi SpiChipSelect,
     handle: SpiDeviceHandle,
+
     scale: f32,
     zero: f32,
+
     range: f32,
+    drdy_is_dout: bool,
 }
 
 impl<'spi> Ads1220<'spi> {
@@ -30,11 +36,46 @@ impl<'spi> Ads1220<'spi> {
     pub fn open(
         bus: &'spi SpiChipSelect,
         handle: SpiDeviceHandle,
-        config: Config,
+        opts: ConfigOptions,
     ) -> Result<Self, SpiError> {
+        let config: Config = opts.into();
+
         let mut device = bus.select_cs_pin(handle)?;
         let range = config.reg0.full_scale_range();
-        device.make_transfer(&mut [SpidevTransfer::write(&configure(config))])?;
+        let drdy_is_dout = (config.reg3.0 & ((DataReadyMode::UseDoutDrdyAndDrdy as u8) << 1)) > 0;
+
+        // reset device config
+        device.make_transfer(&mut [SpidevTransfer::write(&[Ads1220Command::Reset as u8])])?;
+        thread::sleep(Duration::from_millis(10));
+
+        // configure the device as per parameters
+        let config_write = configure(config);
+        device.make_transfer(&mut [SpidevTransfer::write(&config_write)])?;
+        thread::sleep(Duration::from_millis(10));
+
+        // read back the config
+        let mut rx_buf = [0u8; 4];
+        device.make_transfer(&mut [
+            SpidevTransfer::write(&[(Ads1220Command::ReadRegisters as u8) | (0 << 2) | (4 - 1)]),
+            SpidevTransfer::read(&mut rx_buf),
+        ])?;
+
+        // check the read config vs the written one for failure
+        if config_write[1..] != rx_buf[..] {
+            nile_common::error!(
+                TAG,
+                "Expected to read back {:?} but found {:?}",
+                &config_write[1..],
+                &rx_buf[..]
+            );
+
+            return Err(SpiError::ConfigFail);
+        }
+
+        // start conversions
+        device.make_transfer(&mut [SpidevTransfer::write(&mut [
+            Ads1220Command::StartSync as u8
+        ])])?;
 
         Ok(Self {
             bus,
@@ -42,6 +83,7 @@ impl<'spi> Ads1220<'spi> {
             scale: 1f32,
             zero: 0f32,
             range,
+            drdy_is_dout,
         })
     }
 
@@ -67,7 +109,7 @@ impl<'spi> Ads1220<'spi> {
     /// the upper 3 bytes of a 32 bit integer.
     pub fn get_raw(&self) -> Result<i32, SpiError> {
         let mut device = self.bus.select_cs_pin(self.handle)?;
-        read_data(&mut device)
+        read_data(&mut device, self.drdy_is_dout)
     }
 
     /// Get the current voltage read by the ADS 1220.
@@ -86,7 +128,9 @@ impl<'spi> Ads1220<'spi> {
     }
 }
 
+// -----------------------------------------------------------------------------
 // Low-level driver:
+// -----------------------------------------------------------------------------
 
 /// Create a sequence of bytes that, when written to the ADS 1220 over SPI, will configure it with
 /// the given config options.
@@ -105,8 +149,23 @@ pub fn configure(config: Config) -> [u8; 5] {
 /// value is that 24-bit integer (as to not remap the sign bit), and the eight bits are always
 /// clear.
 ///
+/// If the ADS1220 is configured such that the `DOUT` pin acts as `DRDY` then this function will
+/// wait for new data to be ready before reading.
+///
 /// [`Ads1220`]: Ads1220
-pub fn read_data(spi: &mut SpiDevice) -> Result<i32, SpiError> {
+pub fn read_data(spi: &mut SpiDevice, drdy_is_dout: bool) -> Result<i32, SpiError> {
+    if drdy_is_dout {
+        let mut buf = [0u8; 1];
+
+        loop {
+            spi.make_transfer(&mut [SpidevTransfer::read(&mut buf)])?;
+
+            if buf[0] == 0x00 {
+                break;
+            }
+        }
+    }
+
     let mut buf = [0u8; 3];
 
     {

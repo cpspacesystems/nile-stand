@@ -4,7 +4,7 @@
 #![cfg(not(feature = "sim"))]
 
 use gpio_cdev::{Chip, LineHandle, LineRequestFlags};
-use spidev::{Spidev, SpidevTransfer};
+use spidev::{SpiModeFlags, Spidev, SpidevTransfer};
 use std::{
     error::Error,
     fmt::Display,
@@ -19,6 +19,14 @@ const TAG: &'static str = "Chip Select";
 /// Consumer ID for spidev API.
 const CONSUMER_ID: &'static str = "nile-stand";
 
+/// Number of available ports.
+const NUM_PORTS: usize = 17;
+
+/// The indices into this array are port numbers, the values are GPIO offsets.
+const CHIP_SELECTS: [u32; NUM_PORTS] = [
+    17, 27, 22, 0, 5, 6, 19, 26, 14, 15, 23, 24, 25, 1, 16, 20, 21,
+];
+
 /// Manager for the different devices connected to SPI and their chip select pins. This struct
 /// provides safe and exclusive access to singular SPI devices at a time, (via [`SpiDevice`]), while
 /// guaranteeing that there is only ever one [`SpiDevice`] at a time and that the device associated
@@ -28,7 +36,13 @@ const CONSUMER_ID: &'static str = "nile-stand";
 ///
 /// [`SpiDevice`]: SpiDevice
 pub struct SpiChipSelect {
-    sync: RwLock<(Spidev, Chip)>,
+    hw: RwLock<SpiChipSelectHardware>,
+}
+
+struct SpiChipSelectHardware {
+    spi: Spidev,
+    _gpio: Chip,
+    lines: [gpio_cdev::LineHandle; NUM_PORTS],
 }
 
 /// An individual device from an [`SpiChipSelect`]. This struct must be dropped before the same
@@ -37,15 +51,15 @@ pub struct SpiChipSelect {
 /// [`SpiChipSelect`]: SpiChipSelect
 /// [`SpiDevice`]: SpiDevice
 pub struct SpiDevice<'dev> {
-    cs_pin: LineHandle,
-    wr: RwLockWriteGuard<'dev, (Spidev, Chip)>,
+    device: SpiDeviceHandle,
+    hw: RwLockWriteGuard<'dev, SpiChipSelectHardware>,
 }
 
 /// Handle to a device on the SPI bus.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct SpiDeviceHandle {
-    /// GPIO offset to the devices CS pin.
-    offset: u32,
+    /// Port number that the device is plugged into.
+    port: u32,
 }
 
 // Active low logic constants
@@ -57,11 +71,43 @@ impl SpiChipSelect {
     /// Open both the GPIO and SPI devices needed to perform chip selection. Opens devices at the
     /// paths given.
     pub fn open(spi: impl AsRef<Path>, cs: impl AsRef<Path>) -> Result<Self, SpiError> {
-        let bus = Spidev::open(spi)?;
-        let chip = Chip::new(cs)?;
+        let mut spi = Spidev::open(spi)?;
+        let mut gpio = Chip::new(cs)?;
+
+        // open all of our lines and set them to be pull down output and then
+        // set them high/inactive.
+        let lines = CHIP_SELECTS.try_map(|offset| -> Result<LineHandle, SpiError> {
+            let l = gpio.get_line(offset)?.request(
+                LineRequestFlags::ACTIVE_LOW | LineRequestFlags::OUTPUT,
+                PIN_ACTIVE,
+                CONSUMER_ID,
+            )?;
+            l.set_value(PIN_INACTIVE)?;
+            Ok(l)
+        })?;
+
+        nile_common::info!(
+            TAG,
+            "Opened SPI, using the following chip select lines for SPI:"
+        );
+
+        for i in 0..CHIP_SELECTS.len() {
+            nile_common::info!(TAG, "\tPort\t{} on GPIO {}", i, CHIP_SELECTS[i]);
+        }
+
+        spi.configure(&spidev::SpidevOptions {
+            bits_per_word: None,
+            max_speed_hz: Some(1_000_000), // TODO: Try `None` again
+            lsb_first: None,
+            spi_mode: Some(SpiModeFlags::SPI_MODE_1 | SpiModeFlags::SPI_CS_HIGH),
+        })?;
 
         Ok(SpiChipSelect {
-            sync: RwLock::new((bus, chip)),
+            hw: RwLock::new(SpiChipSelectHardware {
+                spi,
+                _gpio: gpio,
+                lines,
+            }),
         })
     }
 
@@ -74,49 +120,44 @@ impl SpiChipSelect {
         &'dev self,
         device: SpiDeviceHandle,
     ) -> Result<SpiDevice<'dev>, SpiError> {
-        let mut sync = self.sync.write().map_err(|_| SpiError::LockFailure)?;
-        let cs_pin = sync.1.get_line(device.offset)?.request(
-            LineRequestFlags::ACTIVE_LOW | LineRequestFlags::OUTPUT,
-            PIN_ACTIVE,
-            CONSUMER_ID,
-        )?;
+        let hw = self.hw.write().map_err(|_| SpiError::LockFailure)?;
+        hw.lines[device.port as usize].set_value(PIN_ACTIVE)?;
 
-        Ok(SpiDevice { wr: sync, cs_pin })
+        Ok(SpiDevice { device, hw })
     }
 }
 
 impl<'dev> SpiDevice<'dev> {
     /// Make a compound transfer in a single system call.
     pub fn make_transfer(&mut self, transfers: &mut [SpidevTransfer]) -> Result<(), SpiError> {
-        self.wr.0.transfer_multiple(transfers)?;
+        self.hw.spi.transfer_multiple(transfers)?;
         Ok(())
     }
 }
 
 impl SpiDeviceHandle {
-    /// Create a new handle to an SPI device given a GPIO offset.
-    pub const fn new(offset: u32) -> Self {
-        SpiDeviceHandle { offset }
-    }
-
     /// Create a new [`SpiDeviceHandle`] for a device on the given sensor port.
     ///
     /// [`SpiDeviceHandle`]: SpiDeviceHandle
-    pub const fn from_port_number(port: u16) -> Option<SpiDeviceHandle> {
-        Some(SpiDeviceHandle::new(port as _))
+    pub const fn from_port_number(port: u32) -> Option<SpiDeviceHandle> {
+        if port as usize >= CHIP_SELECTS.len() {
+            None
+        } else {
+            Some(SpiDeviceHandle { port })
+        }
     }
 }
 
 impl Display for SpiDeviceHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "SPI Device @ {}", self.offset)
+        write!(f, "SPI Device @ Port {}", self.port)
     }
 }
 
 impl<'dev> Drop for SpiDevice<'dev> {
     fn drop(&mut self) {
         // unselect the device
-        if let Err(e) = self.cs_pin.set_value(PIN_INACTIVE) {
+        if let Err(e) = self.hw.lines[self.device.port as usize].set_value(PIN_INACTIVE) {
             nile_common::error!(TAG, "Failed to set pin inactive: {}", e)
         }
     }
@@ -141,6 +182,9 @@ pub enum SpiError {
 
     /// Device does not exist.
     NoDevice(String),
+
+    /// Config write failed.
+    ConfigFail,
 }
 
 impl Display for SpiError {
@@ -150,6 +194,7 @@ impl Display for SpiError {
             SpiError::Io(io_err) => write!(f, "I/O Error: {}", io_err),
             SpiError::LockFailure => write!(f, "Failed to lock `RwLock`"),
             SpiError::NoDevice(s) => write!(f, "Device does not exist: {s}"),
+            SpiError::ConfigFail => write!(f, "Failed to write config, or read it back."),
         }
     }
 }
