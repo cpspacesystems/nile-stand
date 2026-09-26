@@ -38,7 +38,7 @@ impl Ads1220 {
     /// voltage may be optionally provided to allow for the proper calculation of voltage ranges in
     /// the case that an external reference is used.
     ///
-    /// If not reference voltage quantity is provided and the config uses an external reference
+    /// If no reference voltage quantity is provided and the config uses an external reference
     /// voltage, then the internal range will be calculated assuming that the internal reference
     /// voltage of 2.048V is used.
     ///
