@@ -1,0 +1,103 @@
+/*
+ * Maps GPIO pins to SPI chip select like so:
+ *
+ * /dev/spidev1.0  -  CS8   -  GPIO14
+ * /dev/spidev1.1  -  CS9   -  GPIO17
+ * /dev/spidev1.2  -  CS10  -  GPIO27
+ * /dev/spidev1.3  -  CS11  -  GPIO22
+ * /dev/spidev1.4  -  CS12  -  GPIO0
+ * /dev/spidev1.5  -  CS13  -  GPIO5
+ * /dev/spidev1.6  -  CS14  -  GPIO6
+ * /dev/spidev1.7  -  CS15  -  GPIO26
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&spi1_cs_pins>;
+		frag0: __overlay__ {
+			// list of pins we use for CS
+			brcm,pins = <14 17 27 22 0 5 6 26>;
+		};
+	};
+
+	fragment@1 {
+		target = <&spi1>;
+		frag1: __overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			cs-gpios = <&gpio 14 1>, <&gpio 17 1>, <&gpio 27 1>, <&gpio 22 1>, <&gpio 0 1>, <&gpio 5 1>,
+				<&gpio 6 1>, <&gpio 26 1>;
+			status = "okay";
+
+			spidev1_0: spidev@0 {
+				compatible = "spidev";
+				reg = <8>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev1_1: spidev@1 {
+				compatible = "spidev";
+				reg = <1>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev1_2: spidev@2 {
+				compatible = "spidev";
+				reg = <2>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev1_3: spidev@3 {
+				compatible = "spidev";
+				reg = <3>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev1_4: spidev@4 {
+				compatible = "spidev";
+				reg = <4>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev1_5: spidev@5 {
+				compatible = "spidev";
+				reg = <5>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev1_6: spidev@6 {
+				compatible = "spidev";
+				reg = <6>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev1_7: spidev@7 {
+				compatible = "spidev";
+				reg = <7>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+		};
+	};
+};
