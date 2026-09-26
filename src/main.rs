@@ -7,7 +7,7 @@ use nile_common::{
     comms::stream::{self},
     log::{self, FileTarget, TerminalTarget},
 };
-use std::{process::exit, sync, time};
+use std::{env, process::exit, sync, time};
 
 mod command_handling;
 mod drivers;
@@ -21,8 +21,24 @@ mod stand_config;
 const TAG: &'static str = "Main";
 
 fn main() {
-    info::print_info();
-    nile_common::print_info();
+    let args: Vec<String> = env::args().collect();
+
+    if args.contains(&"-h".to_string()) || args.contains(&"--help".to_string()) {
+        println!("Usage: nile-stand [options]");
+        println!("Options:");
+        println!("    -v, --version   Print version info and exit.");
+        println!("    -h, --help      Print this help message and exit.");
+        println!(
+            "Running with no options runs either the real or simulation stand, depending on compiled features."
+        );
+        exit(1);
+    }
+
+    if args.contains(&"-v".to_string()) || args.contains(&"--version".to_string()) {
+        info::print_info();
+        nile_common::print_info();
+        exit(0);
+    }
 
     // Still output basic logs before we start the server, may wish to start file logging now too.
     log::set_global_target(&TerminalTarget);
