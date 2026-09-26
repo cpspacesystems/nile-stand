@@ -3,15 +3,15 @@
 #![cfg(not(feature = "sim"))]
 
 use crate::{
-    chip_select::{SpiChipSelect, SpiDeviceHandle, SpiError},
     drivers::ads1220::{self, Ads1220, ConfigOptions},
+    ports::Port,
     stand_config::{SensorConfig, SensorType, StandConfig},
 };
 use nile_common::stream::{
     raw::{Dec, DecHandle, StreamError, Value},
     server::StreamServer,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, io};
 
 const TAG: &'static str = "Sensors";
 
@@ -41,6 +41,8 @@ pub fn ads_config_lc() -> ads1220::ConfigOptions {
         mode_and_rate: ads1220::OperatingModeAndRate::TurboMode(ads1220::TurboModeRate::Rate2000),
         conversion_mode: ads1220::ConversionMode::ContinuousConversion,
 
+        reference: Some(5f32),
+
         voltage_ref: ads1220::VoltageReference::DedicatedExternalReference,
         switch: ads1220::PowerSwitchConfig::AlwaysOpen,
 
@@ -51,8 +53,8 @@ pub fn ads_config_lc() -> ads1220::ConfigOptions {
 }
 
 /// Complete set of sensors on the NILE Stand, according to configuration.
-pub struct Sensors<'spi> {
-    sensor_map: BTreeMap<DecHandle, StreamedSensor<'spi>>,
+pub struct Sensors {
+    sensor_map: BTreeMap<DecHandle, StreamedSensor>,
 }
 
 /// Initialize all sensors from the given [`StandConfig`]. This will apply the appropriate ADS1220
@@ -60,15 +62,11 @@ pub struct Sensors<'spi> {
 /// to adjust measurements.
 ///
 /// This function may fail, but exits the program on doing so.
-pub fn init_sensors<'spi>(
-    config: &StandConfig,
-    spi: &'spi SpiChipSelect,
-    stream: &StreamServer,
-) -> Sensors<'spi> {
-    let mut sensor_map: BTreeMap<DecHandle, StreamedSensor<'spi>> = BTreeMap::new();
+pub fn init_sensors<'spi>(config: &StandConfig, stream: &StreamServer) -> Sensors {
+    let mut sensor_map: BTreeMap<DecHandle, StreamedSensor> = BTreeMap::new();
 
     for sensor_config in config.sensors.iter() {
-        let sensor = match init_sensor(stream, spi, sensor_config.clone()) {
+        let sensor = match init_sensor(stream, sensor_config.clone()) {
             Ok(s) => s,
             Err(e) => {
                 nile_common::critical!(
@@ -102,7 +100,7 @@ pub fn init_sensors<'spi>(
     Sensors { sensor_map }
 }
 
-impl<'spi> Sensors<'spi> {
+impl Sensors {
     /// Sample each sensor and publish it over the given [`StreamServer`].
     ///
     /// [`StreamServer`]: StreamServer
@@ -136,18 +134,18 @@ impl<'spi> Sensors<'spi> {
 /// An initialized sensor intended for publishing values over a [`StreamServer`].
 ///
 /// [`StreamServer`]: StreamServer
-enum StreamedSensor<'spi> {
+enum StreamedSensor {
     /// Simple individual sensor.
-    Individual { name: String, ads: Ads1220<'spi> },
+    Individual { name: String, ads: Ads1220 },
 
     /// "Sensor" which is made up of the sum of other sensors' measurements.
     SumOf {
         name: String,
-        components: Vec<StreamedSensor<'spi>>,
+        components: Vec<StreamedSensor>,
     },
 }
 
-impl<'spi> StreamedSensor<'spi> {
+impl StreamedSensor {
     /// Declare this [`StreamedSensor`] over the [`StreamServer`] and return the created
     /// [`DecHandle`].
     ///
@@ -166,7 +164,7 @@ impl<'spi> StreamedSensor<'spi> {
     /// [`Value`]: Value
     /// [`StreamedSensor`]: StreamedSensor
     /// [`stream_format`]: StreamedSensor::stream_format
-    fn sample(&mut self) -> Result<Value, SpiError> {
+    fn sample(&mut self) -> io::Result<Value> {
         /// Sum of all f32 values and the same within groups, not generally useful outside this
         /// functon since it only handles the cases we care about here.
         fn value_of(value: &Value) -> f32 {
@@ -227,11 +225,7 @@ impl<'spi> StreamedSensor<'spi> {
 /// Initialize an individual sensor according to the given [`SensorConfig`].
 ///
 /// [`SensorConfig`]: SensorConfig
-fn init_sensor<'spi>(
-    stream: &StreamServer,
-    spi: &'spi SpiChipSelect,
-    config: SensorConfig,
-) -> Result<StreamedSensor<'spi>, SpiError> {
+fn init_sensor<'spi>(stream: &StreamServer, config: SensorConfig) -> io::Result<StreamedSensor> {
     match config {
         SensorConfig::Individual {
             name,
@@ -245,17 +239,17 @@ fn init_sensor<'spi>(
                 SensorType::PressureTransducer => ads_config_pt(),
             };
 
-            let handle = match SpiDeviceHandle::from_port_number(port) {
+            let port = match Port::new(port) {
                 Some(p) => p,
                 None => {
-                    return Err(SpiError::NoDevice(format!(
-                        "Device for port {} does not exist",
-                        port
-                    )));
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("Port {} does not exist!", port),
+                    ));
                 }
             };
 
-            let ads = Ads1220::open(spi, handle, config)
+            let ads = Ads1220::open(port, config)
                 .unwrap()
                 .with_zero(zero_point)
                 .with_scale(scale);
@@ -266,7 +260,7 @@ fn init_sensor<'spi>(
         SensorConfig::SumOf { name, components } => {
             let components = components
                 .into_iter()
-                .map(|config| init_sensor(stream, spi, config))
+                .map(|config| init_sensor(stream, config))
                 .try_collect()?;
 
             Ok(StreamedSensor::SumOf { name, components })

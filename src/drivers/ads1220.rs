@@ -7,79 +7,81 @@
 
 #![cfg(not(feature = "sim"))]
 
-use crate::chip_select::{SpiChipSelect, SpiDevice, SpiDeviceHandle, SpiError};
+use crate::ports::Port;
 use spidev::SpidevTransfer;
-use std::{fmt::Debug, thread, time::Duration};
+use std::{
+    fmt::{Debug, Display},
+    io, thread,
+    time::Duration,
+};
 
 const TAG: &'static str = "ADS1220";
 
-/// Type representing a handle to a configured and "open" ADS1220.
-#[derive(Copy, Clone)]
-pub struct Ads1220<'spi> {
-    bus: &'spi SpiChipSelect,
-    handle: SpiDeviceHandle,
+/// Type representing the SPI device for a configured ADS1220.
+#[derive(Debug)]
+pub struct Ads1220 {
+    spi: spidev::Spidev,
 
+    /// Real quantity measured per volt in.
     scale: f32,
+    /// Number of volts which is zero real world units.
     zero: f32,
 
+    /// Voltage range we measure.
     range: f32,
+    /// If the DOUT pin is acting as DRDY.
     drdy_is_dout: bool,
 }
 
-impl<'spi> Ads1220<'spi> {
-    /// "Open" an ADS 1220 on the given [`SpiChipSelect`] and [`SpiDeviceHandle`] and write the
-    /// given [`Config`] to it.
+impl Ads1220 {
+    /// "Open" an ADS 1220 on the given [`Port`] and write the given [`Config`] to it. A reference
+    /// voltage may be optionally provided to allow for the proper calculation of voltage ranges in
+    /// the case that an external reference is used.
     ///
-    /// [`SpiChipSelect`]: SpiChipSelect
-    /// [`SpiDeviceHandle`]: SpiDeviceHandle
+    /// If not reference voltage quantity is provided and the config uses an external reference
+    /// voltage, then the internal range will be calculated assuming that the internal reference
+    /// voltage of 2.048V is used.
+    ///
     /// [`Config`]: Config
-    pub fn open(
-        bus: &'spi SpiChipSelect,
-        handle: SpiDeviceHandle,
-        opts: ConfigOptions,
-    ) -> Result<Self, SpiError> {
+    /// [`Port`]: Port
+    pub fn open(port: Port, opts: ConfigOptions) -> io::Result<Self> {
         let config: Config = opts.into();
 
-        let mut device = bus.select_cs_pin(handle)?;
-        let range = config.reg0.full_scale_range();
-        let drdy_is_dout = (config.reg3.0 & ((DataReadyMode::UseDoutDrdyAndDrdy as u8) << 1)) > 0;
+        let device_path = port.device_path();
+        let spi = spidev::Spidev::open(&device_path)?;
+        let drdy_is_dout = opts.drdy_mode == DataReadyMode::UseDoutDrdyAndDrdy;
 
-        // reset device config
-        device.make_transfer(&mut [SpidevTransfer::write(&[Ads1220Command::Reset as u8])])?;
-        thread::sleep(Duration::from_millis(10));
+        configure(&spi, config)?;
+        start_conversion(&spi)?;
 
-        // configure the device as per parameters
-        let config_write = configure(config);
-        device.make_transfer(&mut [SpidevTransfer::write(&config_write)])?;
-        thread::sleep(Duration::from_millis(10));
+        nile_common::info!(
+            TAG,
+            "Opened ADS1220 on Port {} (SPI device '{}')",
+            port,
+            device_path
+        );
 
-        // read back the config
-        let mut rx_buf = [0u8; 4];
-        device.make_transfer(&mut [
-            SpidevTransfer::write(&[(Ads1220Command::ReadRegisters as u8) | (0 << 2) | (4 - 1)]),
-            SpidevTransfer::read(&mut rx_buf),
-        ])?;
+        opts.log_setup();
 
-        // check the read config vs the written one for failure
-        if config_write[1..] != rx_buf[..] {
-            nile_common::error!(
+        // Default to making calculation with the internal reference voltage
+        let range = opts.full_scale_range().unwrap_or_else(|| {
+            let used_range = ConfigOptions {
+                reference: Some(2.048),
+                ..opts
+            }
+            .full_scale_range()
+            .unwrap_or(2.048);
+
+            nile_common::warning!(
                 TAG,
-                "Expected to read back {:?} but found {:?}",
-                &config_write[1..],
-                &rx_buf[..]
+                "Voltage reference set to be external, but no reference provided!"
             );
-
-            return Err(SpiError::ConfigFail);
-        }
-
-        // start conversions
-        device.make_transfer(&mut [SpidevTransfer::write(&mut [
-            Ads1220Command::StartSync as u8
-        ])])?;
+            nile_common::warning!(TAG, "Using range ±{}V for calculations.", used_range);
+            used_range
+        });
 
         Ok(Self {
-            bus,
-            handle,
+            spi,
             scale: 1f32,
             zero: 0f32,
             range,
@@ -107,13 +109,12 @@ impl<'spi> Ads1220<'spi> {
 
     /// Get a reading from the ADS 1220. The resulting data is a signed 24 bit integer, placed in
     /// the upper 3 bytes of a 32 bit integer.
-    pub fn get_raw(&self) -> Result<i32, SpiError> {
-        let mut device = self.bus.select_cs_pin(self.handle)?;
-        read_data(&mut device, self.drdy_is_dout)
+    pub fn get_raw(&mut self) -> io::Result<i32> {
+        read_data(&mut self.spi, self.drdy_is_dout)
     }
 
     /// Get the current voltage read by the ADS 1220.
-    pub fn get_voltage(&self) -> Result<f32, SpiError> {
+    pub fn get_voltage(&mut self) -> io::Result<f32> {
         Ok((self.get_raw()? as f32 / i32::MAX as f32) * self.range)
     }
 
@@ -123,7 +124,7 @@ impl<'spi> Ads1220<'spi> {
     ///
     /// [`Ads1220::with_zero`]: Ads1220::with_zero
     /// [`Ads1220::with_scale`]: Ads1220::with_scale
-    pub fn get(&self) -> Result<f32, SpiError> {
+    pub fn get(&mut self) -> io::Result<f32> {
         Ok((self.get_voltage()? - self.zero) * self.scale)
     }
 }
@@ -132,16 +133,46 @@ impl<'spi> Ads1220<'spi> {
 // Low-level driver:
 // -----------------------------------------------------------------------------
 
-/// Create a sequence of bytes that, when written to the ADS 1220 over SPI, will configure it with
-/// the given config options.
-pub fn configure(config: Config) -> [u8; 5] {
-    [
+/// Reset the ADS1220, write the given configuration, then read it back and verify that it was
+/// written correctly.
+pub fn configure(spi: &spidev::Spidev, config: Config) -> io::Result<()> {
+    let config_write = [
         (Ads1220Command::WriteRegisters as u8) | (0 << 2) | (4 - 1),
         config.reg0.0,
         config.reg1.0,
         config.reg2.0,
         config.reg3.0,
-    ]
+    ];
+
+    spi.transfer(&mut SpidevTransfer::write(&[Ads1220Command::Reset as u8]))?;
+    thread::sleep(Duration::from_millis(10)); // Wait time required by reset, extra to be safe
+
+    let mut rx_buf = [0u8; 4];
+    spi.transfer(&mut SpidevTransfer::write(&config_write))?;
+    spi.transfer_multiple(&mut [
+        SpidevTransfer::write(&[(Ads1220Command::ReadRegisters as u8) | (0 << 2) | (4 - 1)]),
+        SpidevTransfer::read(&mut rx_buf),
+    ])?;
+
+    // check the read config vs the written one for failure
+    if config_write[1..] != rx_buf[..] {
+        nile_common::error!(TAG, "Config read and config written do not match!",);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Config mismatch!",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Start conversion on the ADS1220, issues the 'START/SYNC' command. If using single shot mode this
+/// will make one conversion, for continuous conversions this will have the ADS1220 continually make
+/// conversions after this point.
+fn start_conversion(spi: &spidev::Spidev) -> io::Result<()> {
+    spi.transfer(&mut SpidevTransfer::write(&mut [
+        Ads1220Command::StartSync as u8
+    ]))
 }
 
 /// Read a conversion from the [`Ads1220`]. The returned value is a signed 32-bit integer, but
@@ -153,12 +184,12 @@ pub fn configure(config: Config) -> [u8; 5] {
 /// wait for new data to be ready before reading.
 ///
 /// [`Ads1220`]: Ads1220
-pub fn read_data(spi: &mut SpiDevice, drdy_is_dout: bool) -> Result<i32, SpiError> {
+fn read_data(spi: &spidev::Spidev, drdy_is_dout: bool) -> io::Result<i32> {
     if drdy_is_dout {
         let mut buf = [0u8; 1];
 
         loop {
-            spi.make_transfer(&mut [SpidevTransfer::read(&mut buf)])?;
+            spi.transfer(&mut SpidevTransfer::read(&mut buf))?;
 
             if buf[0] == 0x00 {
                 break;
@@ -168,14 +199,12 @@ pub fn read_data(spi: &mut SpiDevice, drdy_is_dout: bool) -> Result<i32, SpiErro
 
     let mut buf = [0u8; 3];
 
-    {
-        let mut transfers = [
-            SpidevTransfer::write(&[Ads1220Command::ReadData as _]),
-            SpidevTransfer::read(&mut buf),
-        ];
+    let mut transfers = [
+        SpidevTransfer::write(&[Ads1220Command::ReadData as _]),
+        SpidevTransfer::read(&mut buf),
+    ];
 
-        spi.make_transfer(&mut transfers)?;
-    }
+    spi.transfer_multiple(&mut transfers)?;
 
     Ok(i32::from_be_bytes([buf[0], buf[1], buf[2], 0]))
 }
@@ -245,6 +274,10 @@ pub struct ConfigOptions {
     pub enable_temp_sensor: bool,
     pub current_sources_on: bool,
 
+    /// Does not translate to a config option on the ADS1220, is used for calculations of voltages
+    /// if an external reference is used.
+    pub reference: Option<f32>,
+
     pub voltage_ref: VoltageReference,
     pub filter: FilterConfig,
     pub switch: PowerSwitchConfig,
@@ -253,6 +286,42 @@ pub struct ConfigOptions {
     pub idac1_routing: IdacRouting,
     pub idac2_routing: IdacRouting,
     pub drdy_mode: DataReadyMode,
+}
+
+impl ConfigOptions {
+    /// Calculate the full-scale range for this config. This is the maximum deviation from zero
+    /// volts that the ADS 1220 can measure with the config.
+    fn full_scale_range(&self) -> Option<f32> {
+        let gain_setting = self.gain as i32;
+        let gain = 1f32 / 2f32.powi(gain_setting as _);
+
+        match self.voltage_ref {
+            VoltageReference::InternalReference => Some(2.048 * gain),
+            _ => self.reference.map(|r| r * gain),
+        }
+    }
+
+    /// Log some information about the configuration. Indented for use during ADS1220 setup.
+    fn log_setup(&self) {
+        nile_common::info!(
+            TAG,
+            "\tVoltage Range: ±{}V",
+            match self.full_scale_range() {
+                Some(v) => v.to_string(),
+                None => "?".to_string(),
+            }
+        );
+        nile_common::info!(TAG, "\tGain: {}", 1f32 / 2f32.powi(self.gain as _));
+        nile_common::info!(TAG, "\tGain Setting: {}", 2i32.pow(self.gain as _));
+        nile_common::info!(TAG, "\tPGA Bypassed: {}", self.bypass_pga);
+        nile_common::info!(TAG, "\tOperating Mode: {}", self.mode_and_rate);
+        nile_common::info!(TAG, "\tConversion Mode: {}", self.conversion_mode);
+        nile_common::info!(
+            TAG,
+            "\tDRDY is DOUT: {}",
+            self.drdy_mode == DataReadyMode::UseDoutDrdyAndDrdy
+        );
+    }
 }
 
 impl From<ConfigOptions> for Config {
@@ -272,6 +341,7 @@ impl From<ConfigOptions> for Config {
             idac1_routing,
             idac2_routing,
             drdy_mode,
+            ..
         } = value;
 
         Config {
@@ -317,13 +387,6 @@ impl ConfigRegister0 {
     /// [`Gain`]: Gain
     fn new(mux: Mux, gain: Gain, bypass_pga: bool) -> Self {
         Self((mux as u8) << 4 | (gain as u8) << 1 | bypass_pga as u8)
-    }
-
-    /// Calculate the full-scale range for this config. This is the maximum deviation from zero
-    /// volts that the ADS 1220 can measure with the config.
-    fn full_scale_range(&self) -> f32 {
-        let gain = (self.0 >> 1) & 0b111;
-        2f32.powi(gain as _)
     }
 }
 
@@ -493,6 +556,76 @@ impl Default for OperatingModeAndRate {
     }
 }
 
+impl Display for OperatingModeAndRate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OperatingModeAndRate::NormalMode(NormalModeRate::Rate20) => {
+                write!(f, "Normal Mode @ 20 SPS")
+            }
+            OperatingModeAndRate::NormalMode(NormalModeRate::Rate45) => {
+                write!(f, "Normal Mode @ 45 SPS")
+            }
+            OperatingModeAndRate::NormalMode(NormalModeRate::Rate90) => {
+                write!(f, "Normal Mode @ 90 SPS")
+            }
+            OperatingModeAndRate::NormalMode(NormalModeRate::Rate175) => {
+                write!(f, "Normal Mode @ 175 SPS")
+            }
+            OperatingModeAndRate::NormalMode(NormalModeRate::Rate330) => {
+                write!(f, "Normal Mode @ 330 SPS")
+            }
+            OperatingModeAndRate::NormalMode(NormalModeRate::Rate600) => {
+                write!(f, "Normal Mode @ 600 SPS")
+            }
+            OperatingModeAndRate::NormalMode(NormalModeRate::Rate1000) => {
+                write!(f, "Normal Mode @ 1000 SPS")
+            }
+            OperatingModeAndRate::DutyCycleMode(DutyCycleRate::Rate5) => {
+                write!(f, "Duty Cycle Mode @ 5 Samples per Second")
+            }
+            OperatingModeAndRate::DutyCycleMode(DutyCycleRate::Rate11_25) => {
+                write!(f, "Duty Cycle Mode @ 11.25 Samples per Second")
+            }
+            OperatingModeAndRate::DutyCycleMode(DutyCycleRate::Rate22_5) => {
+                write!(f, "Duty Cycle Mode @ 22.5 Samples per Second")
+            }
+            OperatingModeAndRate::DutyCycleMode(DutyCycleRate::Rate55) => {
+                write!(f, "Duty Cycle Mode @ 55 Samples per Second")
+            }
+            OperatingModeAndRate::DutyCycleMode(DutyCycleRate::Rate82_5) => {
+                write!(f, "Duty Cycle Mode @ 82.5, Samples per Second")
+            }
+            OperatingModeAndRate::DutyCycleMode(DutyCycleRate::Rate150) => {
+                write!(f, "Duty Cycle Mode @ 150, Samples per Second")
+            }
+            OperatingModeAndRate::DutyCycleMode(DutyCycleRate::Rate250) => {
+                write!(f, "Duty Cycle Mode @ 250, Samples per Second")
+            }
+            OperatingModeAndRate::TurboMode(TurboModeRate::Rate40) => {
+                write!(f, "Turbo Mode @ 40 Sample per Second")
+            }
+            OperatingModeAndRate::TurboMode(TurboModeRate::Rate90) => {
+                write!(f, "Turbo Mode @ 90 Sample per Second")
+            }
+            OperatingModeAndRate::TurboMode(TurboModeRate::Rate180) => {
+                write!(f, "Turbo Mode @ 180 Sample per Second")
+            }
+            OperatingModeAndRate::TurboMode(TurboModeRate::Rate350) => {
+                write!(f, "Turbo Mode @ 350 Sample per Second")
+            }
+            OperatingModeAndRate::TurboMode(TurboModeRate::Rate660) => {
+                write!(f, "Turbo Mode @ 660 Sample per Second")
+            }
+            OperatingModeAndRate::TurboMode(TurboModeRate::Rate1200) => {
+                write!(f, "Turbo Mode @ 1,200 Sample per Second")
+            }
+            OperatingModeAndRate::TurboMode(TurboModeRate::Rate2000) => {
+                write!(f, "Turbo Mode @ 2,000 Sample per Second")
+            }
+        }
+    }
+}
+
 /// Available rates in normal mode, `RateN` means N samples per second.
 #[repr(u8)]
 #[derive(Default, Clone, Copy)]
@@ -546,6 +679,15 @@ pub enum ConversionMode {
     #[default]
     SingleShot = 0,
     ContinuousConversion = 1,
+}
+
+impl Display for ConversionMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConversionMode::SingleShot => write!(f, "Single Shot"),
+            ConversionMode::ContinuousConversion => write!(f, "Continuous Conversion"),
+        }
+    }
 }
 
 /// Choose what source is used as reference for conversion.
@@ -639,7 +781,7 @@ pub enum IdacRouting {
 
 /// Controls the behavior of the DOUT/DRDY pin when new data is ready.
 #[repr(u8)]
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, Eq, PartialEq)]
 #[allow(dead_code)]
 pub enum DataReadyMode {
     /// Use only the DRDY pin to indicate when data is ready.
@@ -648,4 +790,61 @@ pub enum DataReadyMode {
 
     /// Use both DOUT/DRDY and DRDY to indicate when data is ready.
     UseDoutDrdyAndDrdy = 1,
+}
+
+#[cfg(test)]
+mod tests {
+    use aprox_eq::assert_aprox_eq;
+
+    use crate::drivers::ads1220::ConfigOptions;
+
+    use super::{Gain, VoltageReference};
+
+    #[test]
+    fn voltage_range_calculations() {
+        let opts = ConfigOptions {
+            gain: Gain::Gain1,
+            voltage_ref: VoltageReference::InternalReference,
+            ..Default::default()
+        };
+        assert_aprox_eq!(opts.full_scale_range(), Some(2.048));
+
+        let opts = ConfigOptions {
+            gain: Gain::Gain2,
+            voltage_ref: VoltageReference::InternalReference,
+            ..Default::default()
+        };
+        assert_aprox_eq!(opts.full_scale_range(), Some(1.024));
+
+        let opts = ConfigOptions {
+            gain: Gain::Gain128,
+            voltage_ref: VoltageReference::InternalReference,
+            ..Default::default()
+        };
+        assert_aprox_eq!(opts.full_scale_range(), Some(0.016));
+
+        let opts = ConfigOptions {
+            gain: Gain::Gain1,
+            reference: Some(5f32),
+            voltage_ref: VoltageReference::DedicatedExternalReference,
+            ..Default::default()
+        };
+        assert_aprox_eq!(opts.full_scale_range(), Some(5f32));
+
+        let opts = ConfigOptions {
+            gain: Gain::Gain4,
+            reference: Some(5f32),
+            voltage_ref: VoltageReference::DedicatedExternalReference,
+            ..Default::default()
+        };
+        assert_aprox_eq!(opts.full_scale_range(), Some(1.25f32));
+
+        let opts = ConfigOptions {
+            gain: Gain::Gain4,
+            reference: None,
+            voltage_ref: VoltageReference::DedicatedExternalReference,
+            ..Default::default()
+        };
+        assert_aprox_eq!(opts.full_scale_range(), Option::<f32>::None);
+    }
 }

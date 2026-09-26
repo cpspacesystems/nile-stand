@@ -65,7 +65,7 @@ pub enum SensorConfig {
         scale: f32,
 
         /// The port number that this sensor is plugged into.
-        port: u32,
+        port: u16,
     },
 
     /// Take a sum of multiple measurements to produce one measurement.

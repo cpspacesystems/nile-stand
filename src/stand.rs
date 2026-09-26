@@ -17,7 +17,7 @@ use std::{
 #[cfg(not(feature = "sim"))]
 use crate::commands;
 #[cfg(not(feature = "sim"))]
-use crate::{chip_select::SpiChipSelect, drivers::dsub, i2c, sensors};
+use crate::{drivers::dsub, i2c, sensors};
 #[cfg(not(feature = "sim"))]
 use std::{fmt::Display, path::Path, sync::RwLock};
 
@@ -34,10 +34,6 @@ const TAG: &'static str = "Stand";
 
 #[cfg(not(feature = "sim"))]
 const I2C_BUS: &'static str = "/dev/i2c-1";
-#[cfg(not(feature = "sim"))]
-const GPIO_CHIP: &'static str = "/dev/gpiochip0";
-#[cfg(not(feature = "sim"))]
-const SPI_DEVICE: &'static str = "/dev/spidev0.0";
 
 /// Period between printing basic info about the sampling.
 const PRINT_PERIOD: Duration = Duration::from_secs(5);
@@ -63,11 +59,10 @@ fn run_stand_real(
     stream_server: &StreamServer,
     command_server: CommandServer<SingleClientTcpListener>,
 ) {
-    let spi = init_spi(SPI_DEVICE, GPIO_CHIP);
     let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
     let dsub_controller = init_dsub(i2c);
 
-    let mut sensors = sensors::init_sensors(config, &spi, stream_server);
+    let mut sensors = sensors::init_sensors(config, stream_server);
     let command_join_handle = commands::spawn_command_handler(command_server, dsub_controller);
 
     let signaled_exit = Arc::new(AtomicBool::new(false));
@@ -200,29 +195,6 @@ fn init_dsub(i2c: Arc<RwLock<i2c::Bus>>) -> dsub::NileDsubController {
 
         Err(e) => {
             nile_common::critical!(TAG, "Could not open NILE DSUB Controller: {}", e);
-            exit(1);
-        }
-    }
-}
-
-/// Initialize SPI, logging and exiting on errors.
-#[cfg(not(feature = "sim"))]
-fn init_spi<P1, P2>(spi_device: P1, gpio_chip: P2) -> SpiChipSelect
-where
-    P1: AsRef<Path> + Display,
-    P2: AsRef<Path> + Display,
-{
-    match SpiChipSelect::open(spi_device.as_ref(), gpio_chip.as_ref()) {
-        Ok(spi) => {
-            nile_common::info!(
-                TAG,
-                "Started SPI bus using '{spi_device}' for SPI and '{gpio_chip}' for chip select."
-            );
-            spi
-        }
-
-        Err(e) => {
-            nile_common::critical!(TAG, "Failed to open SPI chip select: {}", e);
             exit(1);
         }
     }

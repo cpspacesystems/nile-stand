@@ -1,5 +1,4 @@
 #![feature(iterator_try_collect)]
-#![feature(array_try_map)]
 
 use crate::stand::run_stand;
 use core::net;
@@ -10,11 +9,11 @@ use nile_common::{
 };
 use std::{process::exit, sync, time};
 
-mod chip_select;
 mod commands;
 mod drivers;
 mod i2c;
 mod info;
+mod ports;
 mod sensors;
 mod stand;
 mod stand_config;
