@@ -1,0 +1,176 @@
+/*
+ * Maps GPIO pins to SPI chip select like so:
+ *
+ * /dev/spidev0.0   -  CS0   -  GPIO16
+ * /dev/spidev0.1   -  CS1   -  GPIO1
+ * /dev/spidev0.2   -  CS2   -  GPIO7
+ * /dev/spidev0.3   -  CS3   -  GPIO8
+ * /dev/spidev0.4   -  CS4   -  GPIO25
+ * /dev/spidev0.5   -  CS5   -  GPIO24
+ * /dev/spidev0.6   -  CS6   -  GPIO23
+ * /dev/spidev0.7   -  CS7   -  GPIO15
+ * /dev/spidev0.8   -  CS8   -  GPIO14
+ * /dev/spidev0.9   -  CS9   -  GPIO17
+ * /dev/spidev0.10  -  CS10  -  GPIO27
+ * /dev/spidev0.11  -  CS11  -  GPIO22
+ * /dev/spidev0.12  -  CS12  -  GPIO0
+ * /dev/spidev0.13  -  CS13  -  GPIO5
+ * /dev/spidev0.14  -  CS14  -  GPIO6
+ * /dev/spidev0.15  -  CS15  -  GPIO26
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&spi0_cs_pins>;
+		frag0: __overlay__ {
+			// list of pins we use for CS
+			brcm,pins = <16 1 7 8 25 24 23 15 14 17 27 22 0 5 6 26>;
+		};
+	};
+
+	fragment@1 {
+		target = <&spi0>;
+		frag1: __overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			cs-gpios = <&gpio 16 1>, <&gpio 1 1>, <&gpio 7 1>, <&gpio 8 1>, <&gpio 25 1>, <&gpio 24 1>,
+				<&gpio 23 1>, <&gpio 15 1>, <&gpio 14 1>, <&gpio 17 1>, <&gpio 27 1>, <&gpio 22 1>,
+				<&gpio 0 1>, <&gpio 5 1>, <&gpio 6 1>, <&gpio 26 1>;
+			status = "okay";
+
+			spidev0_0: spidev@0 {
+				compatible = "spidev";
+				reg = <0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			}
+
+			spidev0_1: spidev@1 {
+				compatible = "spidev";
+				reg = <1>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			}
+
+			spidev0_2: spidev@2 {
+				compatible = "spidev";
+				reg = <2>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_3: spidev@3 {
+				compatible = "spidev";
+				reg = <3>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_4: spidev@4 {
+				compatible = "spidev";
+				reg = <4>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_5: spidev@5 {
+				compatible = "spidev";
+				reg = <5>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			}
+
+			spidev0_6: spidev@6 {
+				compatible = "spidev";
+				reg = <6>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			}
+
+			spidev0_7: spidev@7 {
+				compatible = "spidev";
+				reg = <7>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_8: spidev@8 {
+				compatible = "spidev";
+				reg = <8>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_9: spidev@9 {
+				compatible = "spidev";
+				reg = <9>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_10: spidev@10 {
+				compatible = "spidev";
+				reg = <10>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_11: spidev@11 {
+				compatible = "spidev";
+				reg = <11>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_12: spidev@12 {
+				compatible = "spidev";
+				reg = <12>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_13: spidev@13 {
+				compatible = "spidev";
+				reg = <13>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_14: spidev@14 {
+				compatible = "spidev";
+				reg = <14>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+
+			spidev0_15: spidev@15 {
+				compatible = "spidev";
+				reg = <15>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				spi-max-frequency = <125000000>;
+			};
+		};
+	};
+};
