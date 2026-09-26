@@ -4,7 +4,7 @@
 #![cfg(not(feature = "sim"))]
 
 use crate::i2c;
-use nile_common::stream::serial::Serialize;
+use nile_common::comms::serial::Serialize;
 use std::{
     io,
     sync::{Arc, RwLock},

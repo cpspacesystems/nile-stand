@@ -3,13 +3,13 @@
 use crate::stand::run_stand;
 use core::net;
 use nile_common::{
-    command,
+    comms::commands,
+    comms::stream::{self},
     log::{self, FileTarget, TerminalTarget},
-    stream::{self},
 };
 use std::{process::exit, sync, time};
 
-mod commands;
+mod command_handling;
 mod drivers;
 mod i2c;
 mod info;
@@ -113,7 +113,7 @@ fn main() {
     ];
 
     let command_server =
-        match command::server::CommandServer::bind_and_listen(&command_addresses[..]) {
+        match commands::server::CommandServer::bind_and_listen(&command_addresses[..]) {
             Ok(cs) => cs,
             Err(e) => {
                 nile_common::critical!(TAG, "Failed to start `CommandServer`: {}", e);

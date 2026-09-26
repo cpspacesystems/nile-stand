@@ -7,7 +7,7 @@ use crate::{
     ports::Port,
     stand_config::{SensorConfig, SensorType, StandConfig},
 };
-use nile_common::stream::{
+use nile_common::comms::stream::{
     raw::{Dec, DecHandle, StreamError, Value},
     server::StreamServer,
 };

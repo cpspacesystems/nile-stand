@@ -3,7 +3,7 @@
 #![cfg(not(feature = "sim"))]
 
 use crate::drivers::dsub::NileDsubController;
-use nile_common::command::{
+use nile_common::comms::commands::{
     self,
     server::{CommandServer, SingleClientTcpListener},
 };
@@ -28,14 +28,16 @@ fn command_handler(
     loop {
         let start_time = nile_common::time::MonoTime::now().unwrap_or_default();
 
-        if let Err(e) = command_server.handle_next_command(|command: command::controls::Control| {
-            const TAG: &'static str = "Command Handler";
-            nile_common::info!(TAG, "Got command: {:?}", command);
-            Ok(command::CommandResponseKind::Success)
-        }) {
+        if let Err(e) =
+            command_server.handle_next_command(|command: commands::controls::Control| {
+                const TAG: &'static str = "Command Handler";
+                nile_common::info!(TAG, "Got command: {:?}", command);
+                Ok(commands::CommandResponseKind::Success)
+            })
+        {
             nile_common::error!(TAG, "Error running command handler: {}", e);
         }
 
-        thread::sleep(start_time.since().unwrap_or_default());
+        thread::sleep(COMMAND_PERIOD.saturating_sub(start_time.since().unwrap_or_default()));
     }
 }

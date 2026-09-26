@@ -3,8 +3,10 @@
 // common imports
 use crate::stand_config::StandConfig;
 use nile_common::{
-    command::server::{CommandServer, SingleClientTcpListener},
-    stream::server::StreamServer,
+    comms::{
+        commands::server::{CommandServer, SingleClientTcpListener},
+        stream::server::StreamServer,
+    },
     time,
 };
 use std::{
@@ -15,7 +17,7 @@ use std::{
 
 // real stand imports
 #[cfg(not(feature = "sim"))]
-use crate::commands;
+use crate::command_handling;
 #[cfg(not(feature = "sim"))]
 use crate::{drivers::dsub, i2c, sensors};
 #[cfg(not(feature = "sim"))]
@@ -23,8 +25,8 @@ use std::{fmt::Display, path::Path, sync::RwLock};
 
 // simulation imports
 #[cfg(feature = "sim")]
-use nile_common::{
-    command,
+use nile_common::comms::{
+    commands,
     stream::raw::{Dec, DecHandle, Value},
 };
 #[cfg(feature = "sim")]
@@ -63,7 +65,8 @@ fn run_stand_real(
     let dsub_controller = init_dsub(i2c);
 
     let mut sensors = sensors::init_sensors(config, stream_server);
-    let command_join_handle = commands::spawn_command_handler(command_server, dsub_controller);
+    let command_join_handle =
+        command_handling::spawn_command_handler(command_server, dsub_controller);
 
     let signaled_exit = Arc::new(AtomicBool::new(false));
 
@@ -131,10 +134,10 @@ fn run_stand_sim(
 
         if last_command_handle.since().unwrap() >= Duration::from_millis(20) {
             if let Err(e) =
-                command_server.handle_next_command(|command: command::controls::Control| {
+                command_server.handle_next_command(|command: commands::controls::Control| {
                     const TAG: &'static str = "Command Handler";
                     nile_common::info!(TAG, "Got command: {:?}", command);
-                    Ok(command::CommandResponseKind::Success)
+                    Ok(commands::CommandResponseKind::Success)
                 })
             {
                 nile_common::error!(TAG, "Error running command handler: {}", e);

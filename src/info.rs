@@ -1,6 +1,6 @@
 //! Information/constant about the build, version, copyright, etc.
 
-use nile_common::stream::{
+use nile_common::comms::stream::{
     raw::{Dec, StreamError, Value},
     server::StreamServer,
 };
