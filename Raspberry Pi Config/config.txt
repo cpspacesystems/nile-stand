@@ -3,13 +3,16 @@
 # ------------------------------------------------------------------------------
 
 dtparam=i2c_arm=on
-dtparam=spi=on
 
-# Disable hardware chip select
-# dtoverlay=spi0-0cs
+# This messes with our custom overlays
+#dtparam=spi=on
 
 # Use our 16 chip select pin overlay
-dtoverlay=spi-16cs
+#dtoverlay=spi0-16cs
+
+# Use our 8+8 chip select overlays
+dtoverlay=spi0-8cs
+dtoverlay=spi1-8cs
 
 # ------------------------------------------------------------------------------
 # Defaults:
