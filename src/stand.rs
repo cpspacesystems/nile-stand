@@ -2,12 +2,9 @@
 
 // common imports
 use crate::stand_config::StandConfig;
-use nile_common::{
-    comms::{
-        commands::server::{CommandServer, SingleClientTcpListener},
-        stream::server::StreamServer,
-    },
-    time,
+use nile_common::comms::{
+    commands::server::{CommandServer, SingleClientTcpListener},
+    stream::server::StreamServer,
 };
 use std::{
     process::exit,
@@ -22,13 +19,16 @@ use std::{
 #[cfg(not(feature = "sim"))]
 use crate::{command_handling, drivers::dsub, i2c, sensors};
 #[cfg(not(feature = "sim"))]
-use std::{fmt::Display, path::Path, sync::RwLock};
+use std::{fmt::Display, path::Path, sync::RwLock, thread};
 
 // simulation imports
 #[cfg(feature = "sim")]
-use nile_common::comms::{
-    commands,
-    stream::raw::{Dec, DecHandle, Value},
+use nile_common::{
+    comms::{
+        commands,
+        stream::raw::{Dec, DecHandle, Value},
+    },
+    time,
 };
 #[cfg(feature = "sim")]
 use std::thread;
@@ -65,10 +65,27 @@ fn run_stand_real(
     let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
     let dsub_controller = init_dsub(i2c);
 
-    let mut sensors = sensors::init_sensors(config, stream_server);
+    let sensors = sensors::init_sensors(config, stream_server);
+    sensors.spawn_sample_threads(stream_server);
+
     let command_join_handle =
         command_handling::spawn_command_handler(command_server, dsub_controller);
 
+    // Keep process alive:
+
+    let signaled_exit = exit_signal_hook();
+    while !signaled_exit.load(atomic::Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    // Cleanup:
+
+    nile_common::info!(TAG, "Exit signal received ...");
+    nile_common::info!(TAG, "Shutting down command server ...");
+    command_join_handle.shutdown();
+}
+
+fn exit_signal_hook() -> Arc<AtomicBool> {
     let signaled_exit = Arc::new(AtomicBool::new(false));
 
     for sig in signal_hook::consts::TERM_SIGNALS {
@@ -78,26 +95,7 @@ fn run_stand_real(
         }
     }
 
-    let mut last_print = time::MonoTime::now().unwrap_or_default();
-    let mut total_updates = 0;
-
-    while !signaled_exit.load(atomic::Ordering::Relaxed) {
-        sensors.sample(stream_server);
-
-        if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
-            nile_common::debug!(TAG, "Produced {} total updates", total_updates);
-            last_print = time::MonoTime::now().unwrap_or_default();
-        }
-
-        total_updates += 1;
-    }
-
-    nile_common::info!(TAG, "Exit signal received ...");
-
-    // Cleanup:
-
-    nile_common::info!(TAG, "Shutting down command server ...");
-    command_join_handle.shutdown();
+    signaled_exit
 }
 
 /// Run the sim/spoof stand.
@@ -113,15 +111,7 @@ fn run_stand_sim(
 
     let decs = declare_spoof(stream_server);
 
-    let signaled_exit = Arc::new(AtomicBool::new(false));
-
-    for sig in signal_hook::consts::TERM_SIGNALS {
-        if let Err(e) = signal_hook::flag::register(*sig, signaled_exit.clone()) {
-            nile_common::error!(TAG, "Failed to register signal hook: {}", e);
-            exit(1);
-        }
-    }
-
+    let signaled_exit = exit_signal_hook();
     while !signaled_exit.load(atomic::Ordering::Relaxed) {
         let start_time = match time::MonoTime::now() {
             Err(e) => {
