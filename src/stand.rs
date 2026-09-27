@@ -84,7 +84,7 @@ fn run_stand_real(
         sensors.sample(stream_server);
 
         if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
-            nile_common::info!(TAG, "Produced {} total updates", total_updates);
+            nile_common::debug!(TAG, "Produced {} total updates", total_updates);
             last_print = time::MonoTime::now().unwrap_or_default();
         }
 
