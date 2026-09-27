@@ -23,7 +23,11 @@ impl Port {
     ///
     /// [`Port`]: Port
     pub fn device_path(self) -> String {
-        format!("/dev/spidev0.{}", self.0)
+        if self.0 >= 8 {
+            format!("/dev/spidev1.{}", self.0 - 8)
+        } else {
+            format!("/dev/spidev0.{}", self.0)
+        }
     }
 }
 
