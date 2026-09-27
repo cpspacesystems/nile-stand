@@ -11,15 +11,16 @@ use nile_common::{
 };
 use std::{
     process::exit,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{self, AtomicBool},
+    },
     time::Duration,
 };
 
 // real stand imports
 #[cfg(not(feature = "sim"))]
-use crate::command_handling;
-#[cfg(not(feature = "sim"))]
-use crate::{drivers::dsub, i2c, sensors};
+use crate::{command_handling, drivers::dsub, i2c, sensors};
 #[cfg(not(feature = "sim"))]
 use std::{fmt::Display, path::Path, sync::RwLock};
 
@@ -72,7 +73,7 @@ fn run_stand_real(
 
     for sig in signal_hook::consts::TERM_SIGNALS {
         if let Err(e) = signal_hook::flag::register(*sig, signaled_exit.clone()) {
-            nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
+            nile_common::error!(TAG, "Failed to register signal hook: {}", e);
             exit(1);
         }
     }
@@ -80,7 +81,7 @@ fn run_stand_real(
     let mut last_print = time::MonoTime::now().unwrap_or_default();
     let mut total_updates = 0;
 
-    while !signaled_exit.load(std::sync::atomic::Ordering::Relaxed) {
+    while !signaled_exit.load(atomic::Ordering::Relaxed) {
         sensors.sample(stream_server);
 
         if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
@@ -91,11 +92,12 @@ fn run_stand_real(
         total_updates += 1;
     }
 
-    nile_common::info!(TAG, "Exiting ...");
+    nile_common::info!(TAG, "Exit signal received ...");
 
-    if let Err(e) = command_join_handle.join() {
-        nile_common::error!(TAG, "Failed to join command handler thread: {:?}", e);
-    }
+    // Cleanup:
+
+    nile_common::info!(TAG, "Shutting down command server ...");
+    command_join_handle.shutdown();
 }
 
 /// Run the sim/spoof stand.
@@ -115,12 +117,12 @@ fn run_stand_sim(
 
     for sig in signal_hook::consts::TERM_SIGNALS {
         if let Err(e) = signal_hook::flag::register(*sig, signaled_exit.clone()) {
-            nile_common::error!(TAG, "Failed to register `SIGTERM` hook: {}", e);
+            nile_common::error!(TAG, "Failed to register signal hook: {}", e);
             exit(1);
         }
     }
 
-    while !signaled_exit.load(std::sync::atomic::Ordering::Relaxed) {
+    while !signaled_exit.load(atomic::Ordering::Relaxed) {
         let start_time = match time::MonoTime::now() {
             Err(e) => {
                 nile_common::critical!(TAG, "Could not get `MonoTime`: {}", e);
@@ -165,7 +167,13 @@ fn run_stand_sim(
         thread::sleep(sleep_time);
     }
 
-    nile_common::info!(TAG, "Exiting ...");
+    nile_common::info!(TAG, "Exit signal recieved ...");
+
+    // Cleanup:
+
+    if let Err(e) = command_server.disconnect_current_client() {
+        nile_common::error!(TAG, "Failed to disconnect command client: {}", e);
+    }
 }
 
 /// Initialize I2C, logging and exiting on errors.
