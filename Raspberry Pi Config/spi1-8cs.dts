@@ -18,12 +18,27 @@
 	compatible = "brcm,bcm2835";
 
 	fragment@0 {
-		target = <&spi1_cs_pins>;
-		frag0: __overlay__ {
-			// list of pins we use for CS
-			brcm,pins = <14 17 27 22 0 5 6 26>;
+		target = <&gpio>;
+		__overlay__ {
+			spi1_pins: spi1_pins {
+				brcm,pins = <19 20 21>;
+				brcm,function = <3>;
+			};
+
+			spi1_cs_pins: spi2_cs_pins {
+		 		brcm,pins = <14 17 27 22 0 5 6 26>;
+				brcm,function = <1>; 
+			};
 		};
 	};
+
+	// fragment@0 {
+	// 	target = <&spi1_cs_pins>;
+	// 	frag0: __overlay__ {
+	// 		// list of pins we use for CS
+	// 		brcm,pins = <14 17 27 22 0 5 6 26>;
+	// 	};
+	// };
 
 	fragment@1 {
 		target = <&spi1>;
@@ -31,13 +46,15 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 
-			cs-gpios = <&gpio 14 1>, <&gpio 17 1>, <&gpio 27 1>, <&gpio 22 1>, <&gpio 0 1>, <&gpio 5 1>,
-				<&gpio 6 1>, <&gpio 26 1>;
+	        pinctrl-names = "default";
+			pinctrl-0 = <&spi1_pins &spi1_cs_pins>;
+
+			cs-gpios = <&gpio 14 1>, <&gpio 17 1>, <&gpio 27 1>, <&gpio 22 1>, <&gpio 0 1>, <&gpio 5 1>, <&gpio 6 1>, <&gpio 26 1>;
 			status = "okay";
 
 			spidev1_0: spidev@0 {
 				compatible = "spidev";
-				reg = <8>;
+				reg = <0>;
 				#address-cells = <1>;
 				#size-cells = <0>;
 				spi-max-frequency = <125000000>;
