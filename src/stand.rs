@@ -38,9 +38,6 @@ const TAG: &'static str = "Stand";
 #[cfg(not(feature = "sim"))]
 const I2C_BUS: &'static str = "/dev/i2c-1";
 
-/// Period between printing basic info about the sampling.
-const PRINT_PERIOD: Duration = Duration::from_secs(5);
-
 /// Run the stand, differing to the selected cargo feature to determine if we are running a
 /// simulation stand or a real stand.
 pub fn run_stand(
@@ -66,7 +63,7 @@ fn run_stand_real(
     let dsub_controller = init_dsub(i2c);
 
     let sensors = sensors::init_sensors(config, stream_server);
-    sensors.spawn_sample_threads(stream_server);
+    let sample_thread_handles = sensors.spawn_sample_threads(stream_server);
 
     let command_join_handle =
         command_handling::spawn_command_handler(command_server, dsub_controller);
@@ -81,10 +78,15 @@ fn run_stand_real(
     // Cleanup:
 
     nile_common::info!(TAG, "Exit signal received ...");
+
     nile_common::info!(TAG, "Shutting down command server ...");
     command_join_handle.shutdown();
+
+    nile_common::info!(TAG, "Stopping sample threads ...");
+    sample_thread_handles.stop();
 }
 
+/// Register hooks on termination signals.
 fn exit_signal_hook() -> Arc<AtomicBool> {
     let signaled_exit = Arc::new(AtomicBool::new(false));
 
