@@ -28,6 +28,7 @@ fn main() {
         println!("Options:");
         println!("    -v, --version   Print version info and exit.");
         println!("    -h, --help      Print this help message and exit.");
+        println!("    -d, --debug     Allow debug logs.");
         println!(
             "Running with no options runs either the real or simulation stand, depending on compiled features."
         );
@@ -40,8 +41,16 @@ fn main() {
         exit(0);
     }
 
-    // Still output basic logs before we start the server, may wish to start file logging now too.
-    log::set_global_target(&TerminalTarget);
+    static LOG_TERMINAL: sync::LazyLock<log::TargetFilter<TerminalTarget>> =
+        sync::LazyLock::new(|| {
+            if env::args().any(|s| s == "-d") || env::args().any(|s| s == "--debug") {
+                log::TargetFilter::new(log::Severity::Debug, TerminalTarget)
+            } else {
+                log::TargetFilter::new(log::Severity::Info, TerminalTarget)
+            }
+        });
+
+    log::set_global_target(&*LOG_TERMINAL);
 
     // File we want to log to, named using the current wall clock time.
     static LOG_FILE: sync::LazyLock<FileTarget<std::string::String>> = sync::LazyLock::new(|| {
