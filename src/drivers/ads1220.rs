@@ -8,7 +8,7 @@
 #![cfg(not(feature = "sim"))]
 
 use crate::ports::Port;
-use spidev::SpidevTransfer;
+use spidev::{SpiModeFlags, SpidevTransfer};
 use std::{
     fmt::{Debug, Display},
     io, thread,
@@ -48,8 +48,15 @@ impl Ads1220 {
         let config: Config = opts.into();
 
         let device_path = port.device_path();
-        let spi = spidev::Spidev::open(&device_path)?;
         let drdy_is_dout = opts.drdy_mode == DataReadyMode::UseDoutDrdyAndDrdy;
+        let mut spi = spidev::Spidev::open(&device_path)?;
+
+        spi.configure(&spidev::SpidevOptions {
+            bits_per_word: None,
+            max_speed_hz: Some(3_000_000),
+            lsb_first: None,
+            spi_mode: Some(SpiModeFlags::SPI_MODE_1),
+        })?;
 
         configure(&spi, config)?;
         start_conversion(&spi)?;
@@ -149,6 +156,8 @@ pub fn configure(spi: &spidev::Spidev, config: Config) -> io::Result<()> {
 
     let mut rx_buf = [0u8; 4];
     spi.transfer(&mut SpidevTransfer::write(&config_write))?;
+    thread::sleep(Duration::from_millis(10));
+
     spi.transfer_multiple(&mut [
         SpidevTransfer::write(&[(Ads1220Command::ReadRegisters as u8) | (0 << 2) | (4 - 1)]),
         SpidevTransfer::read(&mut rx_buf),
