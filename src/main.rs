@@ -29,9 +29,11 @@ fn main() {
         println!("    -v, --version   Print version info and exit.");
         println!("    -h, --help      Print this help message and exit.");
         println!("    -d, --debug     Allow debug logs.");
-        println!(
-            "Running with no options runs either the real or simulation stand, depending on compiled features."
-        );
+
+        #[cfg(feature = "sim")]
+        println!("Compiled with `sim` feature: running with no options runs the simulation stand.");
+        #[cfg(not(feature = "sim"))]
+        println!("Compiled with `real` feature: running with no options runs the stand.");
         exit(1);
     }
 
