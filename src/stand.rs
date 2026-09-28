@@ -1,7 +1,7 @@
 //! Highest level call that actually starts the stand's job, including simulation modes.
 
 // common imports
-use crate::stand_config::StandConfig;
+use crate::stand_config::{RuntimeConfig, StandConfig};
 use nile_common::comms::{
     commands::server::{CommandServer, SingleClientTcpListener},
     stream::server::StreamServer,
@@ -42,31 +42,36 @@ const I2C_BUS: &'static str = "/dev/i2c-1";
 /// simulation stand or a real stand.
 pub fn run_stand(
     config: &StandConfig,
+    runtime_config: &RuntimeConfig,
     stream_server: &StreamServer,
     command_server: CommandServer<SingleClientTcpListener>,
 ) {
     #[cfg(feature = "sim")]
-    run_stand_sim(config, stream_server, command_server);
+    run_stand_sim(config, runtime_config, stream_server, command_server);
 
     #[cfg(not(feature = "sim"))]
-    run_stand_real(config, stream_server, command_server);
+    run_stand_real(config, runtime_config, stream_server, command_server);
 }
 
 /// Run a real stand and actually perform sensor I/O.
 #[cfg(not(feature = "sim"))]
 fn run_stand_real(
     config: &StandConfig,
+    runtime_config: &RuntimeConfig,
     stream_server: &StreamServer,
     command_server: CommandServer<SingleClientTcpListener>,
 ) {
     let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
-    let dsub_controller = init_dsub(i2c);
+    let dsub_controller = match runtime_config.disable_controls {
+        true => None,
+        false => Some(init_dsub(i2c)),
+    };
 
     let sensors = sensors::init_sensors(config, stream_server);
     let sample_thread_handles = sensors.spawn_sample_threads(stream_server);
 
     let command_join_handle =
-        command_handling::spawn_command_handler(command_server, dsub_controller);
+        dsub_controller.map(|dsub| command_handling::spawn_command_handler(command_server, dsub));
 
     // Keep process alive:
 
@@ -80,7 +85,7 @@ fn run_stand_real(
     nile_common::info!(TAG, "Exit signal received ...");
 
     nile_common::info!(TAG, "Shutting down command server ...");
-    command_join_handle.shutdown();
+    command_join_handle.map(|jh| jh.shutdown());
 
     nile_common::info!(TAG, "Stopping sample threads ...");
     sample_thread_handles.stop();
@@ -104,6 +109,7 @@ fn exit_signal_hook() -> Arc<AtomicBool> {
 #[cfg(feature = "sim")]
 fn run_stand_sim(
     _config: &StandConfig,
+    _runtime_config: &RuntimeConfig,
     stream_server: &StreamServer,
     mut command_server: CommandServer<SingleClientTcpListener>,
 ) {

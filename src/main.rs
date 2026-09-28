@@ -1,6 +1,6 @@
 #![feature(iterator_try_collect)]
 
-use crate::stand::run_stand;
+use crate::{stand::run_stand, stand_config::RuntimeConfig};
 use core::net;
 use nile_common::{
     comms::commands,
@@ -22,13 +22,17 @@ const TAG: &'static str = "Main";
 
 fn main() {
     let args: Vec<String> = env::args().collect();
+    let mut runtime_config = RuntimeConfig::default();
 
     if args.contains(&"-h".to_string()) || args.contains(&"--help".to_string()) {
         println!("Usage: nile-stand [options]");
         println!("Options:");
-        println!("    -v, --version   Print version info and exit.");
-        println!("    -h, --help      Print this help message and exit.");
-        println!("    -d, --debug     Allow debug logs.");
+        println!("    -v, --version       Print version info and exit.");
+        println!("    -h, --help          Print this help message and exit.");
+        println!("    -d, --debug         Allow debug logs.");
+        println!(
+            "    -C, --no-controls   Disable controls, this allows for the relevant devices to be missing."
+        );
 
         #[cfg(feature = "sim")]
         println!("Compiled with `sim` feature: running with no options runs the simulation stand.");
@@ -41,6 +45,10 @@ fn main() {
         info::print_info();
         nile_common::print_info();
         exit(0);
+    }
+
+    if args.contains(&"-C".to_string()) || args.contains(&"--no-controls".to_string()) {
+        runtime_config.disable_controls = true;
     }
 
     static LOG_TERMINAL: sync::LazyLock<log::TargetFilter<TerminalTarget>> =
@@ -149,5 +157,5 @@ fn main() {
         };
 
     nile_common::info!(TAG, "Starting stand ...");
-    run_stand(&CONFIG, &STREAM_SERVER, command_server);
+    run_stand(&CONFIG, &runtime_config, &STREAM_SERVER, command_server);
 }

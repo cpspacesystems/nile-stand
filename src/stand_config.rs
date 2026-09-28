@@ -8,7 +8,12 @@ pub const TAG: &'static str = "Config";
 pub const CONFIG_FILE_NAME: &'static str = "NILE Stand Config.ron";
 pub const CONFIG_FILE_SEARCH: [&'static str; 2] = [".", "/etc/NILE Stand/"];
 
-/// Read a config.
+/// Read a config. This function searches for files names [`CONFIG_FILE_NAME`] within the
+/// directories listed in [`CONFIG_FILE_SEARCH`] in the order of that array. Once one is found it is
+/// parsed and returned. If none are found then the default is returned.
+///
+/// [`CONFIG_FILE_NAME`]: CONFIG_FILE_NAME
+/// [`CONFIG_FILE_SEARCH`]: CONFIG_FILE_SEARCH
 pub fn read_config() -> io::Result<StandConfig> {
     for search_dir in CONFIG_FILE_SEARCH {
         let path = format!("{search_dir}/{CONFIG_FILE_NAME}");
@@ -36,6 +41,12 @@ pub fn read_config() -> io::Result<StandConfig> {
 
     nile_common::warning!(TAG, "No config found, using default!");
     Ok(StandConfig::default())
+}
+
+/// A config constructed at runtime, usually by comand line parameters.
+#[derive(Clone, Copy, Default)]
+pub struct RuntimeConfig {
+    pub disable_controls: bool,
 }
 
 /// Parent structure holding all configs of individual sensors.
