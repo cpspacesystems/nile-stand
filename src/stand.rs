@@ -142,7 +142,7 @@ fn run_stand_sim(
 
         total_updates += 1;
 
-        if last_print.since().unwrap_or_default() >= PRINT_PERIOD {
+        if last_print.since().unwrap_or_default() >= Duration::from_secs(5) {
             nile_common::info!(TAG, "Produced {} total updates", total_updates);
             last_print = time::MonoTime::now().unwrap_or_default();
         }
