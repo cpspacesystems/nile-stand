@@ -38,7 +38,7 @@ fn main() {
         println!("Compiled with `sim` feature: running with no options runs the simulation stand.");
         #[cfg(not(feature = "sim"))]
         println!("Compiled with `real` feature: running with no options runs the stand.");
-        exit(1);
+        exit(0);
     }
 
     if args.contains(&"-v".to_string()) || args.contains(&"--version".to_string()) {
