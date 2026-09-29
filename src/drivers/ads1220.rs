@@ -803,8 +803,6 @@ pub enum DataReadyMode {
 
 #[cfg(test)]
 mod tests {
-    use aprox_eq::assert_aprox_eq;
-
     use crate::drivers::ads1220::ConfigOptions;
 
     use super::{Gain, VoltageReference};
@@ -816,21 +814,21 @@ mod tests {
             voltage_ref: VoltageReference::InternalReference,
             ..Default::default()
         };
-        assert_aprox_eq!(opts.full_scale_range(), Some(2.048));
+        assert!((opts.full_scale_range().unwrap() - 2.048).abs() <= 0.0001);
 
         let opts = ConfigOptions {
             gain: Gain::Gain2,
             voltage_ref: VoltageReference::InternalReference,
             ..Default::default()
         };
-        assert_aprox_eq!(opts.full_scale_range(), Some(1.024));
+        assert!((opts.full_scale_range().unwrap() - 1.024).abs() <= 0.0001);
 
         let opts = ConfigOptions {
             gain: Gain::Gain128,
             voltage_ref: VoltageReference::InternalReference,
             ..Default::default()
         };
-        assert_aprox_eq!(opts.full_scale_range(), Some(0.016));
+        assert!((opts.full_scale_range().unwrap() - 0.016).abs() <= 0.0001);
 
         let opts = ConfigOptions {
             gain: Gain::Gain1,
@@ -838,7 +836,7 @@ mod tests {
             voltage_ref: VoltageReference::DedicatedExternalReference,
             ..Default::default()
         };
-        assert_aprox_eq!(opts.full_scale_range(), Some(5f32));
+        assert!((opts.full_scale_range().unwrap() - 5f32).abs() <= 0.0001);
 
         let opts = ConfigOptions {
             gain: Gain::Gain4,
@@ -846,7 +844,7 @@ mod tests {
             voltage_ref: VoltageReference::DedicatedExternalReference,
             ..Default::default()
         };
-        assert_aprox_eq!(opts.full_scale_range(), Some(1.25f32));
+        assert!((opts.full_scale_range().unwrap() - 1.25f32).abs() <= 0.0001);
 
         let opts = ConfigOptions {
             gain: Gain::Gain4,
@@ -854,6 +852,6 @@ mod tests {
             voltage_ref: VoltageReference::DedicatedExternalReference,
             ..Default::default()
         };
-        assert_aprox_eq!(opts.full_scale_range(), Option::<f32>::None);
+        assert!(opts.full_scale_range().is_none());
     }
 }
