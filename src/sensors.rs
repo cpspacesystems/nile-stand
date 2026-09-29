@@ -108,15 +108,11 @@ pub fn init_sensors<'spi>(config: &StandConfig, stream: &StreamServer) -> Sensor
             }
         };
 
-        match sensor_groups.get_mut(&port.device_group()) {
-            Some(map) => {
-                map.insert(dec_handle, sensor);
-            }
+        let sensor_map = sensor_groups
+            .entry(port.device_group())
+            .or_insert(BTreeMap::new());
 
-            None => {
-                sensor_groups.insert(port.device_group(), BTreeMap::from([(dec_handle, sensor)]));
-            }
-        };
+        sensor_map.insert(dec_handle, sensor);
     }
 
     Sensors { sensor_groups }
@@ -151,37 +147,6 @@ impl Sensors {
         SampleThreadHandles {
             should_stop,
             join_handles,
-        }
-    }
-
-    /// Sample each sensor and publish it over the given [`StreamServer`].
-    ///
-    /// [`StreamServer`]: StreamServer
-    pub fn sample(&mut self, stream: &StreamServer) {
-        for (_, sensor_map) in self.sensor_groups.iter_mut() {
-            for (dec_handle, streamed_sensor) in sensor_map.iter_mut() {
-                let sample = match streamed_sensor.sample() {
-                    Ok(s) => s,
-                    Err(e) => {
-                        nile_common::error!(
-                            TAG,
-                            "Failed to sample '{}': {}",
-                            streamed_sensor.name(),
-                            e
-                        );
-                        continue;
-                    }
-                };
-
-                if let Err(e) = stream.update(*dec_handle, sample) {
-                    nile_common::error!(
-                        TAG,
-                        "Failed to update '{}' over stream: {}",
-                        streamed_sensor.name(),
-                        e
-                    );
-                }
-            }
         }
     }
 }
