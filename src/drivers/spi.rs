@@ -2,6 +2,7 @@
 
 #![cfg(target_family = "unix")]
 #![cfg(not(feature = "sim"))]
+#![allow(unused)]
 
 use libc::{O_RDWR, ioctl};
 use std::{io, marker::PhantomCovariantLifetime, path::Path};
