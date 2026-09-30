@@ -17,11 +17,12 @@ pub struct Device {
 }
 
 macro_rules! ioctl_mbind {
-    ($res:expr) => {
-        if $res == -1 {
+    ($call:expr) => {
+        let res = $call;
+        if res == -1 {
             return Err(io::Error::last_os_error());
         } else {
-            $res
+            res
         }
     };
 }
