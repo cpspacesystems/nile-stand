@@ -17,14 +17,14 @@ pub struct Device {
 }
 
 macro_rules! ioctl_mbind {
-    ($call:expr) => {
+    ($call:expr) => {{
         let res = $call;
         if res == -1 {
-            return Err(io::Error::last_os_error());
+            Err(io::Error::last_os_error())
         } else {
-            res
+            Ok(res)
         }
-    };
+    }};
 }
 
 impl Device {
@@ -39,10 +39,16 @@ impl Device {
             return Err(io::Error::last_os_error());
         }
 
-        unsafe {
-            ioctl_mbind!(ioctl(fd, SPI_IOC_WR_MODE, opts.mode as u32));
-            ioctl_mbind!(ioctl(fd, SPI_IOC_RD_BITS_PER_WORD, opts.bits_per_word));
-            ioctl_mbind!(ioctl(fd, SPI_IOC_WR_MAX_SPEED_HZ, opts.max_speed_hz));
+        match unsafe {
+            ioctl_mbind!(ioctl(fd, SPI_IOC_WR_MODE, opts.mode as u32))?;
+            ioctl_mbind!(ioctl(fd, SPI_IOC_RD_BITS_PER_WORD, opts.bits_per_word))?;
+            ioctl_mbind!(ioctl(fd, SPI_IOC_WR_MAX_SPEED_HZ, opts.max_speed_hz))?;
+            io::Result::Ok(())
+        } {
+            Ok(()) => (),
+            Err(e) => {
+                nile_common::error!(TAG, "Failed to configure SPI device '{}': {}", path, e);
+            }
         }
 
         nile_common::info!(TAG, "Opened SPI Device '{}'.", path);
