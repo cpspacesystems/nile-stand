@@ -5,10 +5,10 @@
 //!
 //! [`Spidev`]: Spidev
 
+#![allow(dead_code)]
 #![cfg(not(feature = "sim"))]
 
-use crate::ports::Port;
-use spidev::{SpiModeFlags, SpidevTransfer};
+use crate::{drivers::spi, ports::Port};
 use std::{
     fmt::{Debug, Display},
     io, thread,
@@ -20,7 +20,7 @@ const TAG: &'static str = "ADS1220";
 /// Type representing the SPI device for a configured ADS1220.
 #[derive(Debug)]
 pub struct Ads1220 {
-    spi: spidev::Spidev,
+    spi: spi::Device,
 
     /// Real quantity measured per volt in.
     scale: f32,
@@ -49,17 +49,17 @@ impl Ads1220 {
 
         let device_path = port.device_path();
         let drdy_is_dout = opts.drdy_mode == DataReadyMode::UseDoutDrdyAndDrdy;
-        let mut spi = spidev::Spidev::open(&device_path)?;
+        let mut spi = spi::Device::open(
+            &device_path,
+            spi::DeviceOptions {
+                mode: spi::Mode::Mode1,
+                bits_per_word: 8,
+                max_speed_hz: 6_000_000,
+            },
+        )?;
 
-        spi.configure(&spidev::SpidevOptions {
-            bits_per_word: None,
-            max_speed_hz: Some(3_000_000),
-            lsb_first: None,
-            spi_mode: Some(SpiModeFlags::SPI_MODE_1),
-        })?;
-
-        configure(&spi, config)?;
-        start_conversion(&spi)?;
+        configure(&mut spi, config)?;
+        start_conversion(&mut spi)?;
 
         nile_common::info!(
             TAG,
@@ -142,7 +142,7 @@ impl Ads1220 {
 
 /// Reset the ADS1220, write the given configuration, then read it back and verify that it was
 /// written correctly.
-pub fn configure(spi: &spidev::Spidev, config: Config) -> io::Result<()> {
+pub fn configure(spi: &mut spi::Device, config: Config) -> io::Result<()> {
     let config_write = [
         (Ads1220Command::WriteRegisters as u8) | (0 << 2) | (4 - 1),
         config.reg0.0,
@@ -151,16 +151,19 @@ pub fn configure(spi: &spidev::Spidev, config: Config) -> io::Result<()> {
         config.reg3.0,
     ];
 
-    spi.transfer(&mut SpidevTransfer::write(&[Ads1220Command::Reset as u8]))?;
-    thread::sleep(Duration::from_millis(10)); // Wait time required by reset, extra to be safe
+    // delay extra here, the ADS1220 needs some time after a reset
+    spi.transfer(&[spi::Transfer::write(&[Ads1220Command::Reset as u8], 10_000)])?;
 
     let mut rx_buf = [0u8; 4];
-    spi.transfer(&mut SpidevTransfer::write(&config_write))?;
+    spi.transfer(&[spi::Transfer::write(&config_write, 10)])?;
     thread::sleep(Duration::from_millis(10));
 
-    spi.transfer_multiple(&mut [
-        SpidevTransfer::write(&[(Ads1220Command::ReadRegisters as u8) | (0 << 2) | (4 - 1)]),
-        SpidevTransfer::read(&mut rx_buf),
+    spi.transfer(&[
+        spi::Transfer::write(
+            &[(Ads1220Command::ReadRegisters as u8) | (0 << 2) | (4 - 1)],
+            10,
+        ),
+        spi::Transfer::read(&mut rx_buf, 10),
     ])?;
 
     // check the read config vs the written one for failure
@@ -178,10 +181,11 @@ pub fn configure(spi: &spidev::Spidev, config: Config) -> io::Result<()> {
 /// Start conversion on the ADS1220, issues the 'START/SYNC' command. If using single shot mode this
 /// will make one conversion, for continuous conversions this will have the ADS1220 continually make
 /// conversions after this point.
-fn start_conversion(spi: &spidev::Spidev) -> io::Result<()> {
-    spi.transfer(&mut SpidevTransfer::write(&mut [
-        Ads1220Command::StartSync as u8
-    ]))
+fn start_conversion(spi: &mut spi::Device) -> io::Result<()> {
+    spi.transfer(&[spi::Transfer::write(
+        &mut [Ads1220Command::StartSync as u8],
+        10,
+    )])
 }
 
 /// Read a conversion from the [`Ads1220`]. The returned value is a signed 32-bit integer, but
@@ -193,12 +197,12 @@ fn start_conversion(spi: &spidev::Spidev) -> io::Result<()> {
 /// wait for new data to be ready before reading.
 ///
 /// [`Ads1220`]: Ads1220
-fn read_data(spi: &spidev::Spidev, drdy_is_dout: bool) -> io::Result<i32> {
+fn read_data(spi: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
     if drdy_is_dout {
         let mut buf = [0u8; 1];
 
         loop {
-            spi.transfer(&mut SpidevTransfer::read(&mut buf))?;
+            spi.transfer(&[spi::Transfer::read(&mut buf, 10)])?;
 
             if buf[0] == 0x00 {
                 break;
@@ -208,12 +212,12 @@ fn read_data(spi: &spidev::Spidev, drdy_is_dout: bool) -> io::Result<i32> {
 
     let mut buf = [0u8; 3];
 
-    let mut transfers = [
-        SpidevTransfer::write(&[Ads1220Command::ReadData as _]),
-        SpidevTransfer::read(&mut buf),
+    let transfers = [
+        spi::Transfer::write(&[Ads1220Command::ReadData as _], 10),
+        spi::Transfer::read(&mut buf, 10),
     ];
 
-    spi.transfer_multiple(&mut transfers)?;
+    spi.transfer(&transfers)?;
 
     Ok(i32::from_be_bytes([buf[0], buf[1], buf[2], 0]))
 }
