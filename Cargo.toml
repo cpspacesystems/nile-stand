@@ -12,13 +12,10 @@ ron = "0.12.2"
 humantime = "2.4.0"
 signal-hook = "0.4.4"
 
-# optional, used for real stand
-spidev = { version = "0.7.1", optional = true }
-
 # optional, used for simulation
 rand = { version = "0.10.2", optional = true }
 
 [features]
 default = ["real"]
-real = ["dep:spidev"]
+real = []
 sim = ["dep:rand"]  # if 'sim' is enabled we defer to it rather than 'real'
