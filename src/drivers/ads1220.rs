@@ -23,7 +23,7 @@ const SPI_DELAY_US: u16 = 1;
 /// Type representing the SPI device for a configured ADS1220.
 #[derive(Debug)]
 pub struct Ads1220 {
-    spi: spi::Device,
+    dev: spi::Device,
 
     /// Real quantity measured per volt in.
     scale: f32,
@@ -52,7 +52,7 @@ impl Ads1220 {
 
         let device_path = port.device_path();
         let drdy_is_dout = opts.drdy_mode == DataReadyMode::UseDoutDrdyAndDrdy;
-        let mut spi = spi::Device::open(
+        let mut dev = spi::Device::open(
             &device_path,
             spi::DeviceOptions {
                 mode: spi::Mode::Mode1,
@@ -61,8 +61,8 @@ impl Ads1220 {
             },
         )?;
 
-        configure(&mut spi, config)?;
-        start_conversion(&mut spi)?;
+        configure(&mut dev, config)?;
+        start_conversion(&mut dev)?;
 
         nile_common::info!(
             TAG,
@@ -91,7 +91,7 @@ impl Ads1220 {
         });
 
         Ok(Self {
-            spi,
+            dev,
             scale: 1f32,
             zero: 0f32,
             range,
@@ -120,7 +120,7 @@ impl Ads1220 {
     /// Get a reading from the ADS 1220. The resulting data is a signed 24 bit integer, placed in
     /// the upper 3 bytes of a 32 bit integer.
     pub fn get_raw(&mut self) -> io::Result<i32> {
-        read_data(&mut self.spi, self.drdy_is_dout)
+        read_data(&mut self.dev, self.drdy_is_dout)
     }
 
     /// Get the current voltage read by the ADS 1220.
@@ -145,7 +145,7 @@ impl Ads1220 {
 
 /// Reset the ADS1220, write the given configuration, then read it back and verify that it was
 /// written correctly.
-pub fn configure(spi: &mut spi::Device, config: Config) -> io::Result<()> {
+pub fn configure(dev: &mut spi::Device, config: Config) -> io::Result<()> {
     let tx_buf = [
         Ads1220Command::write_registers(0, 4),
         config.reg0.0,
@@ -159,7 +159,7 @@ pub fn configure(spi: &mut spi::Device, config: Config) -> io::Result<()> {
     // delay extra here, the ADS1220 needs some time after a reset. This time should be more
     // specific to the config, but because this is just setup for up I'm just delaying 10ms which
     // exceeds the requirement in all cases.
-    spi.transfer(&[
+    dev.transfer(&[
         spi::Transfer::write(&[Ads1220Command::Reset as u8], 10_000),
         spi::Transfer::write(&tx_buf, SPI_DELAY_US),
         spi::Transfer::write(&[Ads1220Command::read_registers(0, 4)], SPI_DELAY_US),
@@ -181,8 +181,8 @@ pub fn configure(spi: &mut spi::Device, config: Config) -> io::Result<()> {
 /// Start conversion on the ADS1220, issues the 'START/SYNC' command. If using single shot mode this
 /// will make one conversion, for continuous conversions this will have the ADS1220 continually make
 /// conversions after this point.
-fn start_conversion(spi: &mut spi::Device) -> io::Result<()> {
-    spi.transfer(&[spi::Transfer::write(
+fn start_conversion(dev: &mut spi::Device) -> io::Result<()> {
+    dev.transfer(&[spi::Transfer::write(
         &mut [Ads1220Command::StartSync as u8],
         SPI_DELAY_US,
     )])
@@ -197,12 +197,12 @@ fn start_conversion(spi: &mut spi::Device) -> io::Result<()> {
 /// wait for new data to be ready before reading.
 ///
 /// [`Ads1220`]: Ads1220
-fn read_data(spi: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
+fn read_data(dev: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
     if drdy_is_dout {
         let mut buf = [0u8; 1];
 
         loop {
-            spi.transfer(&[spi::Transfer::read(&mut buf, SPI_DELAY_US)])?;
+            dev.transfer(&[spi::Transfer::read(&mut buf, SPI_DELAY_US)])?;
 
             if buf[0] == 0x00 {
                 break;
@@ -212,7 +212,7 @@ fn read_data(spi: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
 
     let mut buf = [0u8; 3];
 
-    spi.transfer(&[
+    dev.transfer(&[
         spi::Transfer::write(&[Ads1220Command::ReadData as _], SPI_DELAY_US),
         spi::Transfer::read(&mut buf, SPI_DELAY_US),
     ])?;
