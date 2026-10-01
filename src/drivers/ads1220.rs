@@ -11,11 +11,14 @@
 use crate::{drivers::spi, ports::Port};
 use std::{
     fmt::{Debug, Display},
-    io, thread,
-    time::Duration,
+    io,
 };
 
 const TAG: &'static str = "ADS1220";
+
+/// The ADS1220 datasheet specifies timing requirements all less than 1000 nanoseconds, so we just
+/// use one microsecond since thats as small as we can get.
+const SPI_DELAY_US: u16 = 1;
 
 /// Type representing the SPI device for a configured ADS1220.
 #[derive(Debug)]
@@ -143,31 +146,28 @@ impl Ads1220 {
 /// Reset the ADS1220, write the given configuration, then read it back and verify that it was
 /// written correctly.
 pub fn configure(spi: &mut spi::Device, config: Config) -> io::Result<()> {
-    let config_write = [
-        (Ads1220Command::WriteRegisters as u8) | (0 << 2) | (4 - 1),
+    let tx_buf = [
+        Ads1220Command::write_registers(0, 4),
         config.reg0.0,
         config.reg1.0,
         config.reg2.0,
         config.reg3.0,
     ];
 
-    // delay extra here, the ADS1220 needs some time after a reset
-    spi.transfer(&[spi::Transfer::write(&[Ads1220Command::Reset as u8], 10_000)])?;
-
     let mut rx_buf = [0u8; 4];
-    spi.transfer(&[spi::Transfer::write(&config_write, 10)])?;
-    thread::sleep(Duration::from_millis(10));
 
+    // delay extra here, the ADS1220 needs some time after a reset. This time should be more
+    // specific to the config, but because this is just setup for up I'm just delaying 10ms which
+    // exceeds the requirement in all cases.
     spi.transfer(&[
-        spi::Transfer::write(
-            &[(Ads1220Command::ReadRegisters as u8) | (0 << 2) | (4 - 1)],
-            10,
-        ),
-        spi::Transfer::read(&mut rx_buf, 10),
+        spi::Transfer::write(&[Ads1220Command::Reset as u8], 10_000),
+        spi::Transfer::write(&tx_buf, SPI_DELAY_US),
+        spi::Transfer::write(&[Ads1220Command::read_registers(0, 4)], SPI_DELAY_US),
+        spi::Transfer::read(&mut rx_buf, SPI_DELAY_US),
     ])?;
 
     // check the read config vs the written one for failure
-    if config_write[1..] != rx_buf[..] {
+    if tx_buf[1..] != rx_buf[..] {
         nile_common::error!(TAG, "Config read and config written do not match!",);
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -184,7 +184,7 @@ pub fn configure(spi: &mut spi::Device, config: Config) -> io::Result<()> {
 fn start_conversion(spi: &mut spi::Device) -> io::Result<()> {
     spi.transfer(&[spi::Transfer::write(
         &mut [Ads1220Command::StartSync as u8],
-        10,
+        SPI_DELAY_US,
     )])
 }
 
@@ -202,7 +202,7 @@ fn read_data(spi: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
         let mut buf = [0u8; 1];
 
         loop {
-            spi.transfer(&[spi::Transfer::read(&mut buf, 10)])?;
+            spi.transfer(&[spi::Transfer::read(&mut buf, SPI_DELAY_US)])?;
 
             if buf[0] == 0x00 {
                 break;
@@ -212,12 +212,10 @@ fn read_data(spi: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
 
     let mut buf = [0u8; 3];
 
-    let transfers = [
-        spi::Transfer::write(&[Ads1220Command::ReadData as _], 10),
-        spi::Transfer::read(&mut buf, 10),
-    ];
-
-    spi.transfer(&transfers)?;
+    spi.transfer(&[
+        spi::Transfer::write(&[Ads1220Command::ReadData as _], SPI_DELAY_US),
+        spi::Transfer::read(&mut buf, SPI_DELAY_US),
+    ])?;
 
     Ok(i32::from_be_bytes([buf[0], buf[1], buf[2], 0]))
 }
@@ -234,6 +232,9 @@ fn read_data(spi: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
 #[allow(dead_code)]
 enum Ads1220Command {
     /// 'RESET' command, 0000 011x.
+    ///
+    /// This command should be followed by a delay of 50 microseconds plus 32 times the clock
+    /// period.
     ///
     /// "Reset the device."
     Reset = 0b0000_0110,
@@ -262,6 +263,20 @@ enum Ads1220Command {
     ///
     /// "Write _nn_ + 1 registers starting at address _rr_"
     WriteRegisters = 0b0100_0000,
+}
+
+impl Ads1220Command {
+    /// Create a command to read `n` registers starting at `idx`. This should be followed by a read
+    /// of `n` bytes in the SPI transaction.
+    const fn read_registers(idx: u8, n: u8) -> u8 {
+        (Ads1220Command::ReadRegisters as u8) | (idx << 2) | (n - 1)
+    }
+
+    /// Create a command to write `n` registers starting at `idx`. This should be proceeded by `n`
+    /// bytes for the `n` registers being written to in the SPI transfer.
+    const fn write_registers(idx: u8, n: u8) -> u8 {
+        (Ads1220Command::WriteRegisters as u8) | (idx << 2) | (n - 1)
+    }
 }
 
 /// A full configuration for the ADS 1220. Default value is meaningful and corrosponds to the
