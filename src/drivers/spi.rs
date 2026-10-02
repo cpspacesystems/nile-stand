@@ -44,6 +44,12 @@ impl Device {
 
             ioctl_mbind!(ioctl(
                 fd,
+                SPI_IOC_WR_LSB_FIRST,
+                &(opts.lsb_first as u8) as *const u8
+            ))?;
+
+            ioctl_mbind!(ioctl(
+                fd,
                 SPI_IOC_RD_BITS_PER_WORD,
                 &opts.bits_per_word as *const u8
             ))?;
@@ -124,6 +130,7 @@ impl<'a> Transfer<'a> {
 #[derive(Clone, Copy)]
 pub struct DeviceOptions {
     pub mode: Mode,
+    pub lsb_first: bool,
     pub bits_per_word: u8,
     pub max_speed_hz: u32,
 }
@@ -177,6 +184,7 @@ macro_rules! iow {
 // The following taken from `linux/spi/spi.h`
 // See: https://github.com/torvalds/linux/blob/master/include/uapi/linux/spi/spi.h
 
+#[inline]
 const fn spi_msg_size(n: usize) -> usize {
     if n * size_of::<SpiIocTransfer>() < (1 << IOC_SIZE_BITS) {
         n * size_of::<SpiIocTransfer>()
@@ -185,6 +193,7 @@ const fn spi_msg_size(n: usize) -> usize {
     }
 }
 
+#[inline]
 const fn spi_ioc_message(n: usize) -> u64 {
     ioc!(IOC_WRITE, SPI_IOC_MAGIC as u64, 0, spi_msg_size(n) as u64)
 }
@@ -222,6 +231,9 @@ const SPI_IOC_MAGIC: u8 = b'k';
 
 const SPI_IOC_RD_MODE: u64 = ior!(SPI_IOC_MAGIC as u64, 1, u8);
 const SPI_IOC_WR_MODE: u64 = iow!(SPI_IOC_MAGIC as u64, 1, u8);
+
+const SPI_IOC_RD_LSB_FIRST: u64 = ior!(SPI_IOC_MAGIC as u64, 2, u8);
+const SPI_IOC_WR_LSB_FIRST: u64 = iow!(SPI_IOC_MAGIC as u64, 2, u8);
 
 const SPI_IOC_RD_BITS_PER_WORD: u64 = ior!(SPI_IOC_MAGIC as u64, 3, u8);
 const SPI_IOC_WR_BITS_PER_WORD: u64 = iow!(SPI_IOC_MAGIC as u64, 3, u8);

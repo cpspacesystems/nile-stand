@@ -56,6 +56,7 @@ impl Ads1220 {
             &device_path,
             spi::DeviceOptions {
                 mode: spi::Mode::Mode1,
+                lsb_first: false,
                 bits_per_word: 8,
                 max_speed_hz: 6_000_000,
             },
