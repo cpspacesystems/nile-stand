@@ -272,8 +272,7 @@ fn init_sensor<'spi>(
                 }
             };
 
-            let ads = Ads1220::open(port, config)
-                .unwrap()
+            let ads = Ads1220::open(port, config)?
                 .with_zero(zero_point)
                 .with_scale(scale);
 
