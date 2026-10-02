@@ -140,7 +140,7 @@ const IOC_SIZE_SHIFT: u64 = IOC_TYPE_SHIFT + IOC_TYPE_BITS;
 const IOC_DIR_SHIFT: u64 = IOC_SIZE_SHIFT + IOC_SIZE_BITS;
 
 const IOC_WRITE: u64 = 1;
-const IOC_READ: u64 = 1;
+const IOC_READ: u64 = 2;
 
 macro_rules! ioc {
     ($dir:expr, $type:expr, $nr:expr, $size:expr) => {
