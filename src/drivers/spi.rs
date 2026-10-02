@@ -40,9 +40,20 @@ impl Device {
         }
 
         match unsafe {
-            ioctl_mbind!(ioctl(fd, SPI_IOC_WR_MODE, opts.mode as u32))?;
-            ioctl_mbind!(ioctl(fd, SPI_IOC_RD_BITS_PER_WORD, opts.bits_per_word))?;
-            ioctl_mbind!(ioctl(fd, SPI_IOC_WR_MAX_SPEED_HZ, opts.max_speed_hz))?;
+            ioctl_mbind!(ioctl(fd, SPI_IOC_WR_MODE, &(opts.mode as u8) as *const u8))?;
+
+            ioctl_mbind!(ioctl(
+                fd,
+                SPI_IOC_RD_BITS_PER_WORD,
+                &opts.bits_per_word as *const u8
+            ))?;
+
+            ioctl_mbind!(ioctl(
+                fd,
+                SPI_IOC_WR_MAX_SPEED_HZ,
+                &opts.max_speed_hz as *const u32
+            ))?;
+
             io::Result::Ok(())
         } {
             Ok(()) => (),
@@ -113,11 +124,11 @@ impl<'a> Transfer<'a> {
 #[derive(Clone, Copy)]
 pub struct DeviceOptions {
     pub mode: Mode,
-    pub bits_per_word: u32,
+    pub bits_per_word: u8,
     pub max_speed_hz: u32,
 }
 
-#[repr(u32)]
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Mode0 = SPI_MODE_0,
@@ -178,13 +189,13 @@ const fn spi_ioc_message(n: usize) -> u64 {
     ioc!(IOC_WRITE, SPI_IOC_MAGIC as u64, 0, spi_msg_size(n) as u64)
 }
 
-const SPI_CPHA: u32 = 0b01;
-const SPI_CPOL: u32 = 0b10;
+const SPI_CPHA: u8 = 0b01;
+const SPI_CPOL: u8 = 0b10;
 
-const SPI_MODE_0: u32 = 0 | 0;
-const SPI_MODE_1: u32 = 0 | SPI_CPHA;
-const SPI_MODE_2: u32 = SPI_CPOL | 0;
-const SPI_MODE_3: u32 = SPI_CPOL | SPI_CPHA;
+const SPI_MODE_0: u8 = 0 | 0;
+const SPI_MODE_1: u8 = 0 | SPI_CPHA;
+const SPI_MODE_2: u8 = SPI_CPOL | 0;
+const SPI_MODE_3: u8 = SPI_CPOL | SPI_CPHA;
 
 // The following is copied/translated from `linux/spi/spidev.h`
 // See: https://github.com/torvalds/linux/blob/master/include/uapi/linux/spi/spidev.h
