@@ -1,4 +1,5 @@
 #![feature(iterator_try_collect)]
+#![feature(phantom_variance_markers)]
 
 use crate::{stand::run_stand, stand_config::RuntimeConfig};
 use core::net;

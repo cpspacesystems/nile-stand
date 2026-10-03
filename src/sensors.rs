@@ -262,18 +262,12 @@ fn init_sensor<'spi>(
                 SensorType::PressureTransducer => ads_config_pt(),
             };
 
-            let port = match Port::new(port) {
-                Some(p) => p,
-                None => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::NotFound,
-                        format!("Port {} does not exist!", port),
-                    ));
-                }
-            };
+            let port = Port::new(port).ok_or(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("Port {} does not exist!", port),
+            ))?;
 
-            let ads = Ads1220::open(port, config)
-                .unwrap()
+            let ads = Ads1220::open(port, config)?
                 .with_zero(zero_point)
                 .with_scale(scale);
 
@@ -287,12 +281,9 @@ fn init_sensor<'spi>(
                 .try_collect()?;
 
             let (components, ports): (Vec<_>, Vec<_>) = sensors.into_iter().unzip();
-            let port = match ports.first() {
-                Some(p) => *p,
-                None => {
-                    return Err(io::Error::new(io::ErrorKind::NotFound, "No devices in sum"));
-                }
-            };
+            let port = *ports
+                .first()
+                .ok_or(io::Error::new(io::ErrorKind::NotFound, "No devices in sum"))?;
 
             Ok((StreamedSensor::SumOf { name, components }, port))
         }
