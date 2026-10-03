@@ -32,8 +32,8 @@ pub struct Ads1220 {
 
     /// Voltage range we measure.
     range: f32,
-    /// If the DOUT pin is acting as DRDY.
-    drdy_is_dout: bool,
+
+    last_sample: i32,
 }
 
 impl Ads1220 {
@@ -51,7 +51,6 @@ impl Ads1220 {
         let config: Config = opts.into();
 
         let device_path = port.device_path();
-        let drdy_is_dout = opts.drdy_mode == DataReadyMode::UseDoutDrdyAndDrdy;
         let mut dev = spi::Device::open(
             &device_path,
             spi::DeviceOptions {
@@ -96,7 +95,7 @@ impl Ads1220 {
             scale: 1f32,
             zero: 0f32,
             range,
-            drdy_is_dout,
+            last_sample: 0,
         })
     }
 
@@ -120,8 +119,20 @@ impl Ads1220 {
 
     /// Get a reading from the ADS 1220. The resulting data is a signed 24 bit integer, placed in
     /// the upper 3 bytes of a 32 bit integer.
+    ///
+    /// Since NILE Stand doesn't have access to the DRDY pin of the ADS1220, and we can't directly
+    /// check the state of DOUT/DRDY (MISO on SPI), we can instead assume that samples should have
+    /// some amount of noise in the lower bits and take the bet that new data should have different
+    /// noise. This will result in a few identical samples being lost.
     pub fn get_raw(&mut self) -> io::Result<i32> {
-        read_data(&mut self.dev, self.drdy_is_dout)
+        let mut res = 0;
+
+        while res == self.last_sample {
+            res = read_data(&mut self.dev)?;
+        }
+
+        self.last_sample = res;
+        Ok(res)
     }
 
     /// Get the current voltage read by the ADS 1220.
@@ -198,19 +209,7 @@ fn start_conversion(dev: &mut spi::Device) -> io::Result<()> {
 /// wait for new data to be ready before reading.
 ///
 /// [`Ads1220`]: Ads1220
-fn read_data(dev: &mut spi::Device, drdy_is_dout: bool) -> io::Result<i32> {
-    if drdy_is_dout {
-        let mut buf = [0u8; 1];
-
-        loop {
-            dev.transfer(&[spi::Transfer::read(&mut buf, SPI_DELAY_US)])?;
-
-            if buf[0] == 0x00 {
-                break;
-            }
-        }
-    }
-
+fn read_data(dev: &mut spi::Device) -> io::Result<i32> {
     let mut buf = [0u8; 3];
 
     dev.transfer(&[
