@@ -125,7 +125,7 @@ impl Ads1220 {
     /// some amount of noise in the lower bits and take the bet that new data should have different
     /// noise. This will result in a few identical samples being lost.
     pub fn get_raw(&mut self) -> io::Result<i32> {
-        let mut res = 0;
+        let mut res = self.last_sample;
 
         while res == self.last_sample {
             res = read_data(&mut self.dev)?;
