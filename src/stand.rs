@@ -71,7 +71,7 @@ fn run_stand_real(
     let sample_thread_handles = sensors.spawn_sample_threads(stream_server);
 
     let command_join_handle =
-        dsub_controller.map(|dsub| command_handling::spawn_command_handler(command_server, dsub));
+        command_handling::spawn_command_handler(command_server, dsub_controller);
 
     // Keep process alive:
 
@@ -85,7 +85,7 @@ fn run_stand_real(
     nile_common::info!(TAG, "Exit signal received ...");
 
     nile_common::info!(TAG, "Shutting down command server ...");
-    command_join_handle.map(|jh| jh.shutdown());
+    command_join_handle.shutdown();
 
     nile_common::info!(TAG, "Stopping sample threads ...");
     sample_thread_handles.stop();
