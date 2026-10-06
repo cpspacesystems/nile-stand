@@ -119,7 +119,8 @@ pub struct State(u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Pin(pub(crate) u32);
 
-/// Make a command for waiting the given number of microseconds.
+/// Make a command for waiting the given number of microseconds. If the given quantity does not fit
+/// inside 24 bits then it is truncated.
 pub const fn wait_us(time_us: u32) -> Command {
     Command((CommandId::Wait as u32) << 24 | (time_us & 0x00FF_FFFF))
 }

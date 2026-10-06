@@ -12,9 +12,14 @@ use std::{collections::HashMap, process::exit};
 
 const TAG: &'static str = "Pneumatics";
 
+pub const SAFE_STATE: dsub::State = dsub::State::all_clear();
+
 pub const FUEL_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
+pub const FUEL_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
 pub const FUEL_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
+
 pub const OXODIZER_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
+pub const OXODIZER_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
 pub const OXODIZER_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
 pub const OXODIZER_FILL_VALVE: PneumaticValve = PneumaticValve::DoubleAction {
     close: dsub::Pin(0),
