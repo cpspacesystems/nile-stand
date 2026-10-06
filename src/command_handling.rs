@@ -175,7 +175,11 @@ fn fire(
         ));
     }
 
-    // TODO: e-match
+    if ignition_offset_micros > 0 {
+        return Ok(CommandResponseKind::Other(
+            "Positive ignition offsets not supported.".to_string(),
+        ));
+    }
 
     let mut valve_state = state_res.state;
 
@@ -184,7 +188,17 @@ fn fire(
         0.. => (FUEL_RUN_VALVE, OXODIZER_RUN_VALVE),
     };
 
+    // If our propellants offset is negative then it overlaps with the ignition offset, so we
+    // subtract it so that the total time waited is the expected duration.
+    let ignition_delay = match propellants_offset_micros {
+        ..0 => ignition_offset_micros.abs() - propellants_offset_micros.abs(),
+        0.. => ignition_offset_micros.abs(),
+    };
+
     let sequence = [
+        // Ignite and wait
+        dsub::ignite(),
+        dsub::wait_us(ignition_delay.abs() as u32),
         // Open runs
         dsub_valve_command(prop_valve_0, &mut valve_state, ValveState::Open),
         dsub::wait_us(propellants_offset_micros.abs() as u32),

@@ -80,6 +80,8 @@ pub struct Command(u32);
 enum CommandId {
     /// Set the DSUB state.
     Set = b'S',
+    /// Light ignitor.
+    Ignite = b'I',
     /// Wait some number of microseconds.
     Wait = b'W',
     /// End of sequence.
@@ -130,6 +132,11 @@ pub const fn wait_us(time_us: u32) -> Command {
 /// [`State`]: State
 pub const fn set_dsub(state: State) -> Command {
     Command((CommandId::Set as u32) << 24 | (state.0 & 0x00FF_FFFF))
+}
+
+/// Create a command which will light the ignitor.
+pub const fn ignite() -> Command {
+    Command((CommandId::Ignite as u32) << 24)
 }
 
 /// Produce a "done" command.
