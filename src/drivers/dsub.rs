@@ -21,15 +21,20 @@ const ADDRESS: i2c::Address = i2c::Address::SevenBit(0x26);
 
 impl NileDsubController {
     /// Open the NILE DSUB Controller on the I2C bus. This function tests the connection and sends a
-    /// simple command to check that the device is operating normally.
+    /// simple command to check that the device is operating normally, and then sets the start state
+    /// of the DSUB controller.
     pub fn open(bus: Arc<RwLock<i2c::Bus>>) -> io::Result<NileDsubController> {
-        let mut ret = NileDsubController { bus, addr: ADDRESS };
+        let ret = NileDsubController { bus, addr: ADDRESS };
         let res = ret.send_sequence(&[wait_us(0), done()])?;
 
-        if res != Response::Ok {
+        if res.kind != ResponseKind::Ok {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("Expected `Ok` (0) but got {}", res as u8),
+                format!(
+                    "Expected `Ok` ({}) but got {}",
+                    ResponseKind::Ok as u8,
+                    res.kind as u8
+                ),
             ));
         }
 
@@ -42,14 +47,26 @@ impl NileDsubController {
     ///
     /// [`Command`]: Command
     /// [`done`]: done
-    pub fn send_sequence(&mut self, seq: &[Command]) -> io::Result<Response> {
+    pub fn send_sequence(&self, seq: &[Command]) -> io::Result<Response> {
         let mut tx_buf: Vec<u8> = seq.iter().flat_map(Serialize::serialize).collect();
-        let mut rx_buf = [0u8; 1];
+        let mut rx_buf = [0u8; 4];
+
         self.bus
             .write()
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?
             .write_read(self.addr, &mut tx_buf, &mut rx_buf)?;
-        rx_buf[0].try_into()
+
+        let state = State(u32::from_be_bytes(rx_buf) & 0x00FFFFFF);
+        let kind = rx_buf[0].try_into()?;
+
+        Ok(Response { kind, state })
+    }
+
+    /// Send a minimal sequence to retreive a current state in a [`Response`].
+    ///
+    /// [`Response`]: Response
+    pub fn state(&self) -> io::Result<Response> {
+        self.send_sequence(&[done()])
     }
 }
 
@@ -69,10 +86,18 @@ enum CommandId {
     Done = b'D',
 }
 
+/// Response to a send command or sequence thereof.
+pub struct Response {
+    pub kind: ResponseKind,
+
+    /// Current state of the DSUB controller, as of completing the last command.
+    pub state: State,
+}
+
 /// A response from the NILE DSUB Controller.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Response {
+pub enum ResponseKind {
     /// Commands were valid and have been taken.
     Ok = 0,
     /// Currently busy, try again later, no data was saved from the transmission.
@@ -92,9 +117,7 @@ pub struct State(u32);
 
 /// A single DSUB pin.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Pin(u32);
-
-pub const PIN_0: Pin = Pin(0x0000_0001);
+pub struct Pin(pub(crate) u32);
 
 /// Make a command for waiting the given number of microseconds.
 pub const fn wait_us(time_us: u32) -> Command {
@@ -114,6 +137,13 @@ pub const fn done() -> Command {
 }
 
 impl State {
+    /// Construct a new [`State`] with all pins cleared.
+    ///
+    /// [`State`]: State
+    pub const fn all_clear() -> State {
+        State(0)
+    }
+
     /// Conctruct a new [`State`], the same as the one given, but with the given [`Pin`] cleared.
     ///
     /// [`State`]: State
@@ -129,6 +159,13 @@ impl State {
     pub const fn set(self, pin: Pin) -> State {
         State(self.0 | pin.0)
     }
+
+    /// `true` if the given [`Pin`] is set.
+    ///
+    /// [`Pin`]: Pin
+    pub const fn is_set(&self, pin: Pin) -> bool {
+        (self.0 & pin.0) > 0
+    }
 }
 
 impl Serialize for Command {
@@ -138,7 +175,7 @@ impl Serialize for Command {
     }
 }
 
-impl TryFrom<u8> for Response {
+impl TryFrom<u8> for ResponseKind {
     type Error = io::Error;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {

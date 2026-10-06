@@ -14,6 +14,7 @@ mod command_handling;
 mod drivers;
 mod i2c;
 mod info;
+mod pneumatics;
 mod ports;
 mod sensors;
 mod stand;

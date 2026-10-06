@@ -40,12 +40,14 @@ impl CommandHandlerHandle {
 /// Spawn a seperate thread to handle incoming commands.
 pub fn spawn_command_handler(
     command_server: CommandServer<SingleClientTcpListener>,
-    dsub_controller: Option<NileDsubController>,
+    dsub_controller: Option<Arc<NileDsubController>>,
 ) -> CommandHandlerHandle {
     let must_exit = Arc::new(AtomicBool::new(false));
     let thread_must_exit = must_exit.clone();
-    let join_handle =
-        thread::spawn(move || command_handler(command_server, dsub_controller, thread_must_exit));
+    let thread_dsub_controller = dsub_controller.map(|c| c.clone());
+    let join_handle = thread::spawn(move || {
+        command_handler(command_server, thread_dsub_controller, thread_must_exit)
+    });
 
     CommandHandlerHandle {
         must_exit,
@@ -56,7 +58,7 @@ pub fn spawn_command_handler(
 /// Command handling loop.
 fn command_handler(
     mut command_server: CommandServer<SingleClientTcpListener>,
-    _dsub_controller: Option<NileDsubController>,
+    _dsub_controller: Option<Arc<NileDsubController>>,
     must_exit: Arc<AtomicBool>,
 ) {
     while !must_exit.load(atomic::Ordering::Relaxed) {

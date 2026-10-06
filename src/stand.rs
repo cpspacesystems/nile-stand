@@ -2,6 +2,8 @@
 
 // common imports
 use crate::stand_config::{RuntimeConfig, StandConfig};
+#[cfg(not(feature = "sim"))]
+use nile_common::comms::stream::raw::DecHandle;
 use nile_common::comms::{
     commands::server::{CommandServer, SingleClientTcpListener},
     stream::server::StreamServer,
@@ -17,7 +19,11 @@ use std::{
 
 // real stand imports
 #[cfg(not(feature = "sim"))]
-use crate::{command_handling, drivers::dsub, i2c, sensors};
+use crate::{
+    command_handling,
+    drivers::dsub::{self, NileDsubController, Response, ResponseKind},
+    i2c, pneumatics, sensors,
+};
 #[cfg(not(feature = "sim"))]
 use std::{fmt::Display, path::Path, sync::RwLock, thread};
 
@@ -64,20 +70,22 @@ fn run_stand_real(
     let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
     let dsub_controller = match runtime_config.disable_controls {
         true => None,
-        false => Some(init_dsub(i2c)),
+        false => Some(Arc::new(init_dsub(i2c))),
     };
 
+    let valve_state_handle = pneumatics::declare_state(stream_server);
     let sensors = sensors::init_sensors(config, stream_server);
     let sample_thread_handles = sensors.spawn_sample_threads(stream_server);
 
     let command_join_handle =
-        command_handling::spawn_command_handler(command_server, dsub_controller);
+        command_handling::spawn_command_handler(command_server, dsub_controller.clone());
 
-    // Keep process alive:
+    // Keep process alive and report valve state:
 
     let signaled_exit = exit_signal_hook();
     while !signaled_exit.load(atomic::Ordering::Relaxed) {
         thread::sleep(Duration::from_millis(10));
+        update_valve_states(stream_server, dsub_controller.clone(), valve_state_handle);
     }
 
     // Cleanup:
@@ -205,6 +213,40 @@ fn init_dsub(i2c: Arc<RwLock<i2c::Bus>>) -> dsub::NileDsubController {
         Err(e) => {
             nile_common::critical!(TAG, "Could not open NILE DSUB Controller: {}", e);
             exit(1);
+        }
+    }
+}
+
+/// Update the state of the valves, givin a [`StreamServer`], optional [`NileDsubController`], and
+/// the [`DecHandle`] where the valve state was declared.
+///
+/// [`StreamServer`]: StreamServer
+/// [`DecHandle`]: DecHandle
+/// [`NileDsubController`]: NileDsubController
+#[cfg(not(feature = "sim"))]
+fn update_valve_states(
+    stream_server: &StreamServer,
+    dsub_controller: Option<Arc<NileDsubController>>,
+    handle: DecHandle,
+) {
+    if let Some(ref dsub) = dsub_controller {
+        match dsub.state() {
+            Ok(Response {
+                kind: ResponseKind::Ok,
+                state,
+            }) => pneumatics::update_state(stream_server, handle, Some(state)),
+
+            Err(e) => {
+                nile_common::error!(TAG, "Failed to query DSUB state: {}", e);
+            }
+
+            Ok(Response { kind, .. }) => {
+                nile_common::error!(
+                    TAG,
+                    "Failed to query DSUB state: Response kind was '{:?}'",
+                    kind
+                );
+            }
         }
     }
 }
