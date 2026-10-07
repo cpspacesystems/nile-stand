@@ -3,6 +3,8 @@
 //!
 //! [`drivers::dsub`]: crate::drivers::dsub
 
+#![cfg(not(feature = "sim"))]
+
 use crate::drivers::dsub;
 use nile_common::comms::stream::{
     raw::{Dec, DecHandle, Value},

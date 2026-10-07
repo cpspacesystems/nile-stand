@@ -1,5 +1,7 @@
 //! Port to SPI handling for NILE Stand.
 
+#![cfg(not(feature = "sim"))]
+
 use std::fmt::Display;
 
 pub const NUM_PORTS: u16 = 16;
