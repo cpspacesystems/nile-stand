@@ -80,7 +80,7 @@ impl Device {
                 self.fd,
                 spi_ioc_message(transfer.len()),
                 transfer.as_ptr()
-            ));
+            ))?;
         }
 
         Ok(())
