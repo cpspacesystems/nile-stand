@@ -51,7 +51,7 @@ pub fn run_stand(
     runtime_config: &RuntimeConfig,
     stream_server: &StreamServer,
     command_server: CommandServer<SingleClientTcpListener>,
-) {
+) -> ! {
     #[cfg(feature = "sim")]
     run_stand_sim(config, runtime_config, stream_server, command_server);
 
@@ -66,7 +66,7 @@ fn run_stand_real(
     runtime_config: &RuntimeConfig,
     stream_server: &StreamServer,
     command_server: CommandServer<SingleClientTcpListener>,
-) {
+) -> ! {
     let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
     let dsub_controller = match runtime_config.disable_controls {
         true => None,
@@ -97,6 +97,8 @@ fn run_stand_real(
 
     nile_common::info!(TAG, "Stopping sample threads ...");
     sample_thread_handles.stop();
+
+    exit(0)
 }
 
 /// Register hooks on termination signals.
@@ -120,7 +122,7 @@ fn run_stand_sim(
     _runtime_config: &RuntimeConfig,
     stream_server: &StreamServer,
     mut command_server: CommandServer<SingleClientTcpListener>,
-) {
+) -> ! {
     let mut total_updates = 0;
     let mut last_print = time::MonoTime::now().unwrap_or_default();
     let mut last_command_handle = time::MonoTime::now().unwrap_or_default();
@@ -180,6 +182,8 @@ fn run_stand_sim(
     if let Err(e) = command_server.disconnect_current_client() {
         nile_common::error!(TAG, "Failed to disconnect command client: {}", e);
     }
+
+    exit(0)
 }
 
 /// Initialize I2C, logging and exiting on errors.
