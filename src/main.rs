@@ -1,5 +1,5 @@
-#![feature(iterator_try_collect)]
-#![feature(phantom_variance_markers)]
+#![cfg_attr(not(feature = "sim"), feature(iterator_try_collect))]
+#![cfg_attr(not(feature = "sim"), feature(phantom_variance_markers))]
 
 use crate::{stand::run_stand, stand_config::RuntimeConfig};
 use core::net;
