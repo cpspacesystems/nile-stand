@@ -1,4 +1,6 @@
-//! Driver for the NILE DSUB Controller over I2C.
+//! Driver for the NILE DSUB Controller over I2C. This module is _not_ responsible for assigning
+//! DSUB pins to solenoids _or_ pnuematic valves, it only facilitates timing, communication, and raw
+//! pin control.
 
 #![cfg(target_family = "unix")]
 #![cfg(not(feature = "sim"))]
@@ -56,7 +58,7 @@ impl NileDsubController {
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?
             .write_read(self.addr, &mut tx_buf, &mut rx_buf)?;
 
-        let state = State(u32::from_be_bytes(rx_buf) & 0x00FFFFFF);
+        let state = State(u32::from_be_bytes(rx_buf) & COMMAND_DATA_MASK).bit_unmash();
         let kind = rx_buf[0].try_into()?;
 
         Ok(Response { kind, state })
@@ -121,27 +123,30 @@ pub struct State(u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Pin(pub(crate) u32);
 
+const COMMAND_DATA_BITS: u32 = 24;
+const COMMAND_DATA_MASK: u32 = 0x00FF_FFFF;
+
 /// Make a command for waiting the given number of microseconds. If the given quantity does not fit
 /// inside 24 bits then it is truncated.
 pub const fn wait_us(time_us: u32) -> Command {
-    Command((CommandId::Wait as u32) << 24 | (time_us & 0x00FF_FFFF))
+    Command((CommandId::Wait as u32) << COMMAND_DATA_BITS | (time_us & COMMAND_DATA_MASK))
 }
 
 /// Create a command which sets the DSUB to the given [`State`].
 ///
 /// [`State`]: State
 pub const fn set_dsub(state: State) -> Command {
-    Command((CommandId::Set as u32) << 24 | (state.0 & 0x00FF_FFFF))
+    Command((CommandId::Set as u32) << COMMAND_DATA_BITS | (state.bit_mash().0 & COMMAND_DATA_MASK))
 }
 
 /// Create a command which will light the ignitor.
 pub const fn ignite() -> Command {
-    Command((CommandId::Ignite as u32) << 24)
+    Command((CommandId::Ignite as u32) << COMMAND_DATA_BITS)
 }
 
 /// Produce a "done" command.
 pub const fn done() -> Command {
-    Command((CommandId::Done as u32) << 24)
+    Command((CommandId::Done as u32) << COMMAND_DATA_BITS)
 }
 
 impl State {
@@ -173,6 +178,32 @@ impl State {
     /// [`Pin`]: Pin
     pub const fn is_set(&self, pin: Pin) -> bool {
         (self.0 & pin.0) > 0
+    }
+
+    const DSUB_PIN_MASK_DIRECT: u32 = 0x00CFFFFF;
+    const DSUB_PIN_MASK_EXTENDED: u32 = 0x00300000;
+    const DSUB_EXTENSION_SHIFT: u32 = 4;
+
+    /// Rearrange bits of the [`State`] to be the 24-bit bitflags that the DSUB controller expects
+    /// from us.
+    ///
+    /// [`State`]: State
+    const fn bit_mash(self) -> State {
+        State(
+            (self.0 & State::DSUB_PIN_MASK_DIRECT)
+                | ((self.0 & !State::DSUB_PIN_MASK_DIRECT) >> State::DSUB_EXTENSION_SHIFT),
+        )
+    }
+
+    /// Rearrange bits of the [`State`] from the 24-bit bitflags that the DSUB controller uses into
+    /// a bit flag set we can use directly.
+    ///
+    /// [`State`]: State
+    const fn bit_unmash(self) -> State {
+        State(
+            (self.0 & State::DSUB_PIN_MASK_DIRECT)
+                | ((self.0 & State::DSUB_PIN_MASK_EXTENDED) << State::DSUB_EXTENSION_SHIFT),
+        )
     }
 }
 
