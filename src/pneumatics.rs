@@ -1,5 +1,5 @@
 //! Pneumatic/solenoid control over the DSUB controller. This code is tightly linked to the
-//! [`drivers::dsub`] module.
+//! [`drivers::dsub`] module. This module documents which raw pins corrospond to what valves.
 //!
 //! [`drivers::dsub`]: crate::drivers::dsub
 
@@ -14,18 +14,49 @@ use std::{collections::HashMap, process::exit};
 
 const TAG: &'static str = "Pneumatics";
 
+#[allow(unused)]
+mod solenoids {
+    use crate::drivers::dsub::Pin;
+
+    pub const S1_A: Pin = Pin(1 << 21);
+    pub const S1_B: Pin = Pin(1 << 20);
+    pub const S2_A: Pin = Pin(1 << 23);
+    pub const S2_B: Pin = Pin(1 << 22);
+    pub const S3_A: Pin = Pin(1 << 19);
+    pub const S3_B: Pin = Pin(1 << 18);
+    pub const S4_A: Pin = Pin(1 << 17);
+    pub const S4_B: Pin = Pin(1 << 16);
+    pub const S5_A: Pin = Pin(1 << 15);
+    pub const S5_B: Pin = Pin(1 << 14);
+    pub const S6_A: Pin = Pin(1 << 13);
+    pub const S6_B: Pin = Pin(1 << 12);
+    pub const S7_A: Pin = Pin(1 << 11);
+    pub const S7_B: Pin = Pin(1 << 10);
+    pub const S8_A: Pin = Pin(1 << 9);
+    pub const S8_B: Pin = Pin(1 << 8);
+    pub const S9_A: Pin = Pin(1 << 7);
+    pub const S9_B: Pin = Pin(1 << 6);
+    pub const S10_A: Pin = Pin(1 << 5);
+    pub const S10_B: Pin = Pin(1 << 4);
+    pub const S11_A: Pin = Pin(1 << 3);
+    pub const S11_B: Pin = Pin(1 << 2);
+    pub const S12_A: Pin = Pin(1 << 1);
+    pub const S12_B: Pin = Pin(1 << 0);
+}
+
 pub const SAFE_STATE: dsub::State = dsub::State::all_clear();
 
-pub const FUEL_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
-pub const FUEL_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
-pub const FUEL_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
+pub const FUEL_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S1_A);
+pub const FUEL_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S2_A);
+pub const FUEL_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S3_A);
 
-pub const OXODIZER_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
-pub const OXODIZER_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
-pub const OXODIZER_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(dsub::Pin(0));
+pub const OXODIZER_BACKPRESSURE_VALVE: PneumaticValve =
+    PneumaticValve::SingleAction(solenoids::S4_A);
+pub const OXODIZER_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S5_A);
+pub const OXODIZER_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S6_A);
 pub const OXODIZER_FILL_VALVE: PneumaticValve = PneumaticValve::DoubleAction {
-    close: dsub::Pin(0),
-    open: dsub::Pin(0),
+    close: solenoids::S7_A,
+    open: solenoids::S7_B,
 };
 
 /// A particular pneumatic valve, which may be single or double action, controlled by solenoid
@@ -152,5 +183,47 @@ pub fn valve_state(state: dsub::State, valve: PneumaticValve) -> ValveState {
 impl Into<Value> for ValveState {
     fn into(self) -> Value {
         Value::Enumeration(self as i32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{drivers::dsub::State, pneumatics::solenoids};
+
+    #[test]
+    fn solenoid_bits() {
+        let state = State::all_clear()
+            .set(solenoids::S1_A)
+            .set(solenoids::S1_B)
+            .set(solenoids::S2_A)
+            .set(solenoids::S2_B)
+            .set(solenoids::S3_A)
+            .set(solenoids::S3_B)
+            .set(solenoids::S4_A)
+            .set(solenoids::S4_B)
+            .set(solenoids::S5_A)
+            .set(solenoids::S5_B)
+            .set(solenoids::S6_A)
+            .set(solenoids::S6_B)
+            .set(solenoids::S7_A)
+            .set(solenoids::S7_B)
+            .set(solenoids::S8_A)
+            .set(solenoids::S8_B)
+            .set(solenoids::S9_A)
+            .set(solenoids::S9_B)
+            .set(solenoids::S10_A)
+            .set(solenoids::S10_B)
+            .set(solenoids::S11_A)
+            .set(solenoids::S11_B)
+            .set(solenoids::S12_A)
+            .set(solenoids::S12_B);
+
+        assert_eq!(state.0, 0x00FF_FFFF);
+
+        let direct_state = state.clear(solenoids::S1_A).clear(solenoids::S1_B);
+        assert_eq!(direct_state.0, 0x00CF_FFFF);
+
+        let extended_state = State::all_clear().set(solenoids::S1_A).set(solenoids::S1_B);
+        assert_eq!(extended_state.0, 0x0030_0000);
     }
 }

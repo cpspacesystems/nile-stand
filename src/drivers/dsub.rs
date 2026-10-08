@@ -58,7 +58,7 @@ impl NileDsubController {
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?
             .write_read(self.addr, &mut tx_buf, &mut rx_buf)?;
 
-        let state = State(u32::from_be_bytes(rx_buf) & COMMAND_DATA_MASK).bit_unmash();
+        let state = State(u32::from_be_bytes(rx_buf) & COMMAND_DATA_MASK);
         let kind = rx_buf[0].try_into()?;
 
         Ok(Response { kind, state })
@@ -117,7 +117,7 @@ pub enum ResponseKind {
 ///
 /// [`Pin`]: Pin
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct State(u32);
+pub struct State(pub(crate) u32);
 
 /// A single DSUB pin.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -136,7 +136,7 @@ pub const fn wait_us(time_us: u32) -> Command {
 ///
 /// [`State`]: State
 pub const fn set_dsub(state: State) -> Command {
-    Command((CommandId::Set as u32) << COMMAND_DATA_BITS | (state.bit_mash().0 & COMMAND_DATA_MASK))
+    Command((CommandId::Set as u32) << COMMAND_DATA_BITS | (state.0 & COMMAND_DATA_MASK))
 }
 
 /// Create a command which will light the ignitor.
@@ -178,32 +178,6 @@ impl State {
     /// [`Pin`]: Pin
     pub const fn is_set(&self, pin: Pin) -> bool {
         (self.0 & pin.0) > 0
-    }
-
-    const DSUB_PIN_MASK_DIRECT: u32 = 0x00CFFFFF;
-    const DSUB_PIN_MASK_EXTENDED: u32 = 0x00300000;
-    const DSUB_EXTENSION_SHIFT: u32 = 4;
-
-    /// Rearrange bits of the [`State`] to be the 24-bit bitflags that the DSUB controller expects
-    /// from us.
-    ///
-    /// [`State`]: State
-    const fn bit_mash(self) -> State {
-        State(
-            (self.0 & State::DSUB_PIN_MASK_DIRECT)
-                | ((self.0 & !State::DSUB_PIN_MASK_DIRECT) >> State::DSUB_EXTENSION_SHIFT),
-        )
-    }
-
-    /// Rearrange bits of the [`State`] from the 24-bit bitflags that the DSUB controller uses into
-    /// a bit flag set we can use directly.
-    ///
-    /// [`State`]: State
-    const fn bit_unmash(self) -> State {
-        State(
-            (self.0 & State::DSUB_PIN_MASK_DIRECT)
-                | ((self.0 & State::DSUB_PIN_MASK_EXTENDED) << State::DSUB_EXTENSION_SHIFT),
-        )
     }
 }
 
