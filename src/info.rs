@@ -6,8 +6,8 @@ use nile_common::comms::stream::{
 };
 
 pub const VERSION_MAJOR: u16 = 2;
-pub const VERSION_MINOR: u16 = 2;
-pub const VERSION_PATCH: u16 = 1;
+pub const VERSION_MINOR: u16 = 3;
+pub const VERSION_PATCH: u16 = 0;
 
 pub fn print_info() {
     println!(
