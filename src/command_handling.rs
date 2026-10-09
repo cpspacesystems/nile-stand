@@ -128,7 +128,16 @@ fn handle_command(
 fn safe_system(
     dsub_controller: Arc<NileDsubController>,
 ) -> Result<CommandResponseKind, CommandServerError> {
-    dsub_command_action(dsub_controller, &[dsub::set_dsub(SAFE_STATE), dsub::done()])
+    let res = dsub_controller
+        .override_set(SAFE_STATE)
+        .map_err(|e| CommandServerError::Io(e))?;
+
+    Ok(match res.kind {
+        ResponseKind::Ok => CommandResponseKind::Success,
+        _ => CommandResponseKind::Other(
+            "DSUB Controller response to `OVERRIDE` was not 'Ok'.".to_string(),
+        ),
+    })
 }
 
 /// Set a single valve.
@@ -264,10 +273,9 @@ fn dsub_command_action(
         .send_sequence(sequence)
         .map_err(|e| CommandServerError::Io(e))?;
 
-    Ok(if res.kind != ResponseKind::Ok {
-        CommandResponseKind::Other("DSUB Controller response was not 'Ok'.".to_string())
-    } else {
-        CommandResponseKind::Success
+    Ok(match res.kind {
+        ResponseKind::Ok => CommandResponseKind::Success,
+        _ => CommandResponseKind::Other("DSUB Controller response was not 'Ok'.".to_string()),
     })
 }
 

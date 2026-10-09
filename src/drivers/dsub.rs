@@ -43,6 +43,15 @@ impl NileDsubController {
         Ok(ret)
     }
 
+    /// Override the current sequence, unigniting, clearing it, and setting the controller to the
+    /// given [`State`].
+    ///
+    /// [`State`]: State
+    pub fn override_set(&self, state: State) -> io::Result<Response> {
+        let command_id = (CommandId::Override as u32) << COMMAND_DATA_BITS;
+        self.send_sequence(&[Command(command_id | (state.0 & COMMAND_DATA_MASK))])
+    }
+
     /// Send the given [`Command`] sequence. This function will not append a "done" command to the
     /// end, and one is needed, so the caller must end the sequence with a command from [`done`], or
     /// send further command eventually ending in [`done`].
@@ -88,6 +97,9 @@ enum CommandId {
     Wait = b'W',
     /// End of sequence.
     Done = b'D',
+
+    /// Override the current sequence, clear it, unignite, and set the current DSUB state.
+    Override = 0xFF,
 }
 
 /// Response to a send command or sequence thereof.
