@@ -46,14 +46,13 @@ mod solenoids {
 
 pub const SAFE_STATE: dsub::State = dsub::State::all_clear();
 
-pub const FUEL_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S1_A);
-pub const FUEL_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S2_A);
-pub const FUEL_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S3_A);
+pub const FUEL_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S1_A);
+pub const FUEL_VENT_VALVE: PneumaticValve = PneumaticValve::ActiveClosed(solenoids::S2_A);
+pub const FUEL_RUN_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S3_A);
 
-pub const OXODIZER_BACKPRESSURE_VALVE: PneumaticValve =
-    PneumaticValve::SingleAction(solenoids::S4_A);
-pub const OXODIZER_VENT_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S5_A);
-pub const OXODIZER_RUN_VALVE: PneumaticValve = PneumaticValve::SingleAction(solenoids::S6_A);
+pub const OXODIZER_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S4_A);
+pub const OXODIZER_VENT_VALVE: PneumaticValve = PneumaticValve::ActiveClosed(solenoids::S5_A);
+pub const OXODIZER_RUN_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S6_A);
 pub const OXODIZER_FILL_VALVE: PneumaticValve = PneumaticValve::DoubleAction {
     close: solenoids::S7_A,
     open: solenoids::S7_B,
@@ -65,7 +64,8 @@ pub const OXODIZER_FILL_VALVE: PneumaticValve = PneumaticValve::DoubleAction {
 /// [`dsub::Pin`]: dsub::Pin
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PneumaticValve {
-    SingleAction(dsub::Pin),
+    ActiveOpen(dsub::Pin),
+    ActiveClosed(dsub::Pin),
     DoubleAction { close: dsub::Pin, open: dsub::Pin },
 }
 
@@ -157,11 +157,19 @@ pub fn update_state(stream: &StreamServer, handle: DecHandle, state: Option<dsub
 /// [`PneumaticValve`]: PneumaticValve
 pub fn valve_state(state: dsub::State, valve: PneumaticValve) -> ValveState {
     match valve {
-        PneumaticValve::SingleAction(pin) => {
+        PneumaticValve::ActiveOpen(pin) => {
             if state.is_set(pin) {
                 ValveState::Open
             } else {
                 ValveState::Closed
+            }
+        }
+
+        PneumaticValve::ActiveClosed(pin) => {
+            if state.is_set(pin) {
+                ValveState::Closed
+            } else {
+                ValveState::Open
             }
         }
 

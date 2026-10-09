@@ -246,8 +246,11 @@ fn dsub_valve_command(
     set: ValveState,
 ) -> dsub::Command {
     let new_state = match (valve, set) {
-        (PneumaticValve::SingleAction(pin), ValveState::Open) => state.set(pin),
-        (PneumaticValve::SingleAction(pin), ValveState::Closed) => state.clear(pin),
+        (PneumaticValve::ActiveOpen(pin), ValveState::Open) => state.set(pin),
+        (PneumaticValve::ActiveOpen(pin), ValveState::Closed) => state.clear(pin),
+
+        (PneumaticValve::ActiveClosed(pin), ValveState::Open) => state.clear(pin),
+        (PneumaticValve::ActiveClosed(pin), ValveState::Closed) => state.set(pin),
 
         (PneumaticValve::DoubleAction { close, open }, ValveState::Open) => {
             state.set(open).clear(close)
