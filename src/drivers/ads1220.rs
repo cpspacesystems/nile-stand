@@ -8,10 +8,13 @@
 #![allow(dead_code)]
 #![cfg(not(feature = "sim"))]
 
+use nile_common::time;
+
 use crate::{drivers::spi, ports::Port};
 use std::{
     fmt::{Debug, Display},
     io,
+    time::Duration,
 };
 
 const TAG: &'static str = "ADS1220";
@@ -19,6 +22,8 @@ const TAG: &'static str = "ADS1220";
 /// The ADS1220 datasheet specifies timing requirements all less than 1000 nanoseconds, so we just
 /// use one microsecond since thats as small as we can get.
 const SPI_DELAY_US: u16 = 1;
+
+const SAMPLE_TIMEOUT: Duration = Duration::from_micros(2500);
 
 /// Type representing the SPI device for a configured ADS1220.
 #[derive(Debug)]
@@ -126,8 +131,16 @@ impl Ads1220 {
     /// noise. This will result in a few identical samples being lost.
     pub fn get_raw(&mut self) -> io::Result<i32> {
         let mut res = self.last_sample;
+        let start_time = time::MonoTime::now()?;
 
         while res == self.last_sample {
+            if start_time.since()? >= SAMPLE_TIMEOUT {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "ADS1220 read timed out.",
+                ));
+            }
+
             res = read_data(&mut self.dev)?;
         }
 
