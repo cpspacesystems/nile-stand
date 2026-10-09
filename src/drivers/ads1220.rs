@@ -5,7 +5,6 @@
 //!
 //! [`Spidev`]: Spidev
 
-#![allow(dead_code)]
 #![cfg(not(feature = "sim"))]
 
 use nile_common::time;
