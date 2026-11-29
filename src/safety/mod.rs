@@ -6,6 +6,8 @@
 //! safety which can only truely be aided by careful operation, well design test procedures, and a
 //! respect for the amount of energy being handled in a system like this one.
 
+#![cfg(not(feature = "sim"))]
+
 use crate::{
     drivers::dsub,
     pneumatics::{self, PneumaticState},

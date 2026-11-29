@@ -1,6 +1,8 @@
 //! System/stand state classification. This module is responsible for deciding what the current
 //! fallback auto-safe mode is and for deciding if we are in a safe state and can clear faults.
 
+#![cfg(not(feature = "sim"))]
+
 use crate::{
     drivers::dsub::{self, NileDsubController},
     safety::{self, READY_TO_FIRE, faults},

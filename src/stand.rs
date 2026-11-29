@@ -36,7 +36,7 @@ use nile_common::{
     time,
 };
 #[cfg(feature = "sim")]
-use std::thread;
+use std::{thread, time::Duration};
 
 const TAG: &'static str = "Stand";
 
