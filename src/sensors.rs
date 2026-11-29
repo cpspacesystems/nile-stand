@@ -5,6 +5,7 @@
 use crate::{
     drivers::ads1220::{self, Ads1220, ConfigOptions},
     ports::Port,
+    safety::faults,
     stand_config::{SensorConfig, SensorType, StandConfig},
 };
 use nile_common::comms::stream::{
@@ -13,10 +14,12 @@ use nile_common::comms::stream::{
 };
 use std::{
     collections::BTreeMap,
+    fmt::Display,
     io,
     sync::{
         Arc,
         atomic::{self, AtomicBool},
+        mpsc,
     },
     thread::{self, JoinHandle},
 };
@@ -65,10 +68,22 @@ pub struct Sensors {
     sensor_groups: BTreeMap<u16, BTreeMap<DecHandle, StreamedSensor>>,
 }
 
-/// A set of handles to working sample threads for sensor groups.
-pub struct SampleThreadHandles {
+/// A set of handles to working sample threads for sensor groups and a record of the most recent
+pub struct SamplerHandles {
     should_stop: Arc<AtomicBool>,
     join_handles: Vec<JoinHandle<()>>,
+}
+
+pub struct SampleConsumer {
+    pub sensor_name_map: BTreeMap<String, SensorId>,
+    pub sample_rx: mpsc::Receiver<(SensorId, f32)>,
+}
+
+/// A unique, unstable ID for sensors.
+#[derive(PartialEq, Eq, Clone, Copy, Debug, PartialOrd, Ord)]
+pub struct SensorId {
+    num: u16,
+    port: u16,
 }
 
 /// Initialize all sensors from the given [`StandConfig`]. This will apply the appropriate ADS1220
@@ -79,8 +94,8 @@ pub struct SampleThreadHandles {
 pub fn init_sensors<'spi>(config: &StandConfig, stream: &StreamServer) -> Sensors {
     let mut sensor_groups: BTreeMap<u16, BTreeMap<DecHandle, StreamedSensor>> = BTreeMap::new();
 
-    for sensor_config in config.sensors.iter() {
-        let (sensor, port) = match init_sensor(stream, sensor_config.clone()) {
+    for (i, sensor_config) in config.sensors.iter().enumerate() {
+        let (sensor, port) = match init_sensor(i as _, stream, sensor_config.clone()) {
             Ok(s) => s,
             Err(e) => {
                 nile_common::critical!(
@@ -123,9 +138,16 @@ impl Sensors {
     /// this is one thread per SPI bus. For compound sensors (like sum sensors), the principle group
     /// is used, that being whichever group the first single sensor in the compound sensor belongs
     /// to.
-    pub fn spawn_sample_threads(self, stream: &StreamServer) -> SampleThreadHandles {
+    pub fn spawn_sample_threads(
+        self,
+        fault_record: faults::FaultRecord,
+        stream: &StreamServer,
+    ) -> (SamplerHandles, SampleConsumer) {
         let should_stop = Arc::new(AtomicBool::new(false));
         let mut join_handles = Vec::new();
+
+        let mut sensor_name_map = BTreeMap::new();
+        let (sample_tx, sample_rx) = mpsc::channel();
 
         for (group, sensor_map) in self.sensor_groups {
             nile_common::info!(
@@ -134,20 +156,35 @@ impl Sensors {
                 group
             );
 
-            let tag = format!("Sensor Group {}", group);
-            let thread_should_stop = should_stop.clone();
-            let thread_stream = stream.clone();
-            let join_handle = thread::spawn(move || {
-                sample_sensor_group(tag, thread_should_stop, thread_stream, sensor_map)
-            });
+            sensor_name_map.append(
+                &mut sensor_map
+                    .iter()
+                    .flat_map(|(_, sensor)| sensor.name_map())
+                    .collect(),
+            );
+
+            let join_handle = spawn_sample_thread(
+                fault_record.clone(),
+                group,
+                should_stop.clone(),
+                stream.clone(),
+                sensor_map,
+                sample_tx.clone(),
+            );
 
             join_handles.push(join_handle);
         }
 
-        SampleThreadHandles {
-            should_stop,
-            join_handles,
-        }
+        (
+            SamplerHandles {
+                should_stop,
+                join_handles,
+            },
+            SampleConsumer {
+                sensor_name_map,
+                sample_rx,
+            },
+        )
     }
 }
 
@@ -156,11 +193,16 @@ impl Sensors {
 /// [`StreamServer`]: StreamServer
 enum StreamedSensor {
     /// Simple individual sensor.
-    Individual { name: String, ads: Ads1220 },
+    Individual {
+        name: String,
+        id: SensorId,
+        ads: Ads1220,
+    },
 
     /// "Sensor" which is made up of the sum of other sensors' measurements.
     SumOf {
         name: String,
+        id: SensorId,
         components: Vec<StreamedSensor>,
     },
 }
@@ -184,7 +226,7 @@ impl StreamedSensor {
     /// [`Value`]: Value
     /// [`StreamedSensor`]: StreamedSensor
     /// [`stream_format`]: StreamedSensor::stream_format
-    fn sample(&mut self) -> io::Result<Value> {
+    fn sample(&mut self, sample_tx: &mpsc::Sender<(SensorId, f32)>) -> io::Result<Value> {
         /// Sum of all f32 values and the same within groups, not generally useful outside this
         /// functon since it only handles the cases we care about here.
         fn value_of(value: &Value) -> f32 {
@@ -196,11 +238,38 @@ impl StreamedSensor {
         }
 
         match self {
-            StreamedSensor::Individual { ads, .. } => Ok(Value::F32(ads.get()?)),
-            StreamedSensor::SumOf { components, .. } => {
-                let mut component_values: Vec<Value> =
-                    components.iter_mut().map(Self::sample).try_collect()?;
+            StreamedSensor::Individual { id, ads, .. } => {
+                let sample = ads.get()?;
+
+                if let Err(e) = sample_tx.send((*id, sample)) {
+                    nile_common::error!(
+                        TAG,
+                        "Failed to send sample over channel for sensor ID {}: {}",
+                        id,
+                        e
+                    );
+                }
+
+                Ok(Value::F32(sample))
+            }
+
+            StreamedSensor::SumOf { id, components, .. } => {
+                let mut component_values: Vec<Value> = components
+                    .iter_mut()
+                    .map(|c| c.sample(sample_tx))
+                    .try_collect()?;
+
                 let sum = component_values.iter().map(value_of).sum();
+
+                if let Err(e) = sample_tx.send((*id, sum)) {
+                    nile_common::error!(
+                        TAG,
+                        "Failed to send sample over channel for sensor ID {}: {}",
+                        id,
+                        e
+                    );
+                }
+
                 component_values.insert(0, Value::F32(sum));
                 Ok(Value::Group(component_values))
             }
@@ -216,7 +285,9 @@ impl StreamedSensor {
     fn stream_format(&self) -> (String, Dec) {
         match self {
             StreamedSensor::Individual { name, .. } => (name.clone(), Dec::F32),
-            StreamedSensor::SumOf { name, components } => {
+            StreamedSensor::SumOf {
+                name, components, ..
+            } => {
                 let mut group_members: Vec<(String, Dec)> = vec![(name.clone(), Dec::F32)];
 
                 group_members.append(
@@ -240,12 +311,35 @@ impl StreamedSensor {
             StreamedSensor::SumOf { name, .. } => name,
         }
     }
+
+    /// Create a map of all names and [`SensorId`]s for this sensor and any component sensors.
+    ///
+    /// [`SensorId`]: SensorId
+    fn name_map(&self) -> BTreeMap<String, SensorId> {
+        match self {
+            StreamedSensor::Individual { name, id, .. } => BTreeMap::from([(name.to_owned(), *id)]),
+
+            StreamedSensor::SumOf {
+                name,
+                id,
+                components,
+            } => {
+                let mut map: BTreeMap<String, SensorId> = components
+                    .iter()
+                    .flat_map(StreamedSensor::name_map)
+                    .collect();
+                map.insert(name.to_owned(), *id);
+                map
+            }
+        }
+    }
 }
 
 /// Initialize an individual sensor according to the given [`SensorConfig`].
 ///
 /// [`SensorConfig`]: SensorConfig
 fn init_sensor<'spi>(
+    num: u16,
     stream: &StreamServer,
     config: SensorConfig,
 ) -> io::Result<(StreamedSensor, Port)> {
@@ -262,22 +356,33 @@ fn init_sensor<'spi>(
                 SensorType::PressureTransducer => ads_config_pt(),
             };
 
+            let id = SensorId { num, port };
+
             let port = Port::new(port).ok_or(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("Port {} does not exist!", port),
             ))?;
 
+            nile_common::info!(TAG, "Initializing sensor '{}' with sensor ID {}.", name, id);
+
             let ads = Ads1220::open(port, config)?
                 .with_zero(zero_point)
                 .with_scale(scale);
 
-            Ok((StreamedSensor::Individual { name, ads }, port))
+            Ok((StreamedSensor::Individual { name, id, ads }, port))
         }
 
         SensorConfig::SumOf { name, components } => {
+            let id = SensorId {
+                num,
+                port: u16::MAX,
+            };
+
+            nile_common::info!(TAG, "Initializing sensor '{}' with sensor ID {}.", name, id);
+
             let sensors: Vec<(StreamedSensor, Port)> = components
                 .into_iter()
-                .map(|config| init_sensor(stream, config))
+                .map(|config| init_sensor(num, stream, config))
                 .try_collect()?;
 
             let (components, ports): (Vec<_>, Vec<_>) = sensors.into_iter().unzip();
@@ -285,12 +390,19 @@ fn init_sensor<'spi>(
                 .first()
                 .ok_or(io::Error::new(io::ErrorKind::NotFound, "No devices in sum"))?;
 
-            Ok((StreamedSensor::SumOf { name, components }, port))
+            Ok((
+                StreamedSensor::SumOf {
+                    name,
+                    id,
+                    components,
+                },
+                port,
+            ))
         }
     }
 }
 
-impl SampleThreadHandles {
+impl SamplerHandles {
     /// Stop all sample threads.
     pub fn stop(self) {
         self.should_stop.store(true, atomic::Ordering::Relaxed);
@@ -303,11 +415,41 @@ impl SampleThreadHandles {
     }
 }
 
+/// Spawn a sampling thread for sampling the given [`StreamedSensor`]s from the given group,
+/// shutting down when `should_stop` is true and sending all sampled down `sample_tx`.
+///
+/// This function will also publish on the given [`StreamServer`].
+///
+/// [`StreamServer`]: StreamServer
+/// [`StreamedSensor`]: StreamedSensor
+fn spawn_sample_thread(
+    fault_record: faults::FaultRecord,
+    group: u16,
+    should_stop: Arc<AtomicBool>,
+    stream: StreamServer,
+    sensor_map: BTreeMap<DecHandle, StreamedSensor>,
+    sample_tx: mpsc::Sender<(SensorId, f32)>,
+) -> JoinHandle<()> {
+    let tag = format!("Sensor Group {}", group);
+    thread::spawn(move || {
+        sample_sensor_group(
+            fault_record,
+            tag,
+            should_stop,
+            stream,
+            sensor_map,
+            sample_tx,
+        )
+    })
+}
+
 fn sample_sensor_group(
+    fault_record: faults::FaultRecord,
     tag: String,
     should_stop: Arc<AtomicBool>,
     stream: StreamServer,
     mut sensor_map: BTreeMap<DecHandle, StreamedSensor>,
+    sample_tx: mpsc::Sender<(SensorId, f32)>,
 ) {
     nile_common::info!(
         &tag,
@@ -317,10 +459,11 @@ fn sample_sensor_group(
 
     while !should_stop.load(atomic::Ordering::Relaxed) {
         for (handle, sensor) in sensor_map.iter_mut() {
-            let value = match sensor.sample() {
+            let value = match sensor.sample(&sample_tx) {
                 Ok(v) => v,
                 Err(e) => {
                     nile_common::error!(&tag, "Failed to sample sensor '{}': {}", sensor.name(), e);
+                    fault_record.trigger(faults::Fault::SensorConnection);
                     continue;
                 }
             };
@@ -332,4 +475,10 @@ fn sample_sensor_group(
     }
 
     nile_common::info!(&tag, "Exiting thread.");
+}
+
+impl Display for SensorId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#04X},{:#04X}", self.num, self.port)
+    }
 }

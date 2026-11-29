@@ -6,8 +6,11 @@ use crate::{
     drivers::dsub::{self, NileDsubController, ResponseKind},
     pneumatics::{
         FUEL_BACKPRESSURE_VALVE, FUEL_RUN_VALVE, FUEL_VENT_VALVE, OXODIZER_BACKPRESSURE_VALVE,
-        OXODIZER_FILL_VALVE, OXODIZER_RUN_VALVE, OXODIZER_VENT_VALVE, PneumaticValve, SAFE_STATE,
-        ValveState, valve_state,
+        OXODIZER_FILL_VALVE, OXODIZER_RUN_VALVE, OXODIZER_VENT_VALVE, PneumaticValve, ValveState,
+    },
+    safety::{
+        classification::{self, Classification},
+        faults,
     },
 };
 use nile_common::comms::commands::{
@@ -49,12 +52,15 @@ impl CommandHandlerHandle {
 pub fn spawn_command_handler(
     command_server: CommandServer<SingleClientTcpListener>,
     dsub_controller: Option<Arc<NileDsubController>>,
+    classification: Option<classification::StandClassification>,
 ) -> CommandHandlerHandle {
     let must_exit = Arc::new(AtomicBool::new(false));
     let thread_must_exit = must_exit.clone();
     let thread_dsub_controller = dsub_controller.map(|c| c.clone());
-    let join_handle = thread::spawn(move || {
-        command_handler(command_server, thread_dsub_controller, thread_must_exit)
+
+    let join_handle = thread::spawn(move || match (thread_dsub_controller, classification) {
+        (Some(dsub), Some(c)) => command_handler(command_server, dsub, c, thread_must_exit),
+        _ => dummy_command_handler(command_server, thread_must_exit),
     });
 
     CommandHandlerHandle {
@@ -63,24 +69,50 @@ pub fn spawn_command_handler(
     }
 }
 
-/// Command handling loop.
-fn command_handler(
+fn dummy_command_handler(
     mut command_server: CommandServer<SingleClientTcpListener>,
-    dsub_controller: Option<Arc<NileDsubController>>,
     must_exit: Arc<AtomicBool>,
 ) {
     while !must_exit.load(atomic::Ordering::Relaxed) {
         let start_time = nile_common::time::MonoTime::now().unwrap_or_default();
 
-        if let Err(e) = command_server.handle_next_command(|cmd| match dsub_controller.clone() {
-            Some(dsub) => handle_command(dsub, cmd),
-            None => {
-                const TAG: &'static str = "Command Handler";
-                nile_common::info!(TAG, "Got command: {:?}", cmd);
-                Ok(CommandResponseKind::Success)
-            }
+        if let Err(e) = command_server.handle_next_command(|cmd: Control| {
+            const TAG: &'static str = "Command Handler";
+            nile_common::info!(TAG, "Got command: {:?}", cmd);
+            Ok(CommandResponseKind::Success)
         }) {
             nile_common::error!(TAG, "Error running command handler: {}", e);
+        }
+
+        thread::sleep(COMMAND_PERIOD.saturating_sub(start_time.since().unwrap_or_default()));
+    }
+
+    if let Err(e) = command_server.disconnect_current_client() {
+        nile_common::error!(TAG, "Could not disconnect command client: {}", e);
+    }
+}
+
+/// Command handling loop.
+fn command_handler(
+    mut command_server: CommandServer<SingleClientTcpListener>,
+    dsub_controller: Arc<NileDsubController>,
+    classification: classification::StandClassification,
+    must_exit: Arc<AtomicBool>,
+) {
+    while !must_exit.load(atomic::Ordering::Relaxed) {
+        let start_time = nile_common::time::MonoTime::now().unwrap_or_default();
+
+        if let Err(e) = command_server.handle_next_command(|cmd| {
+            handle_command(dsub_controller.clone(), &classification, cmd)
+        }) {
+            nile_common::error!(TAG, "Error running command handler: {}", e);
+            classification
+                .fault_record()
+                .trigger(faults::Fault::ConsoleDisconnected);
+            classification
+                .fault_record()
+                .trigger(faults::Fault::Controls);
+            break;
         }
 
         thread::sleep(COMMAND_PERIOD.saturating_sub(start_time.since().unwrap_or_default()));
@@ -96,13 +128,14 @@ fn command_handler(
 /// [`Control`]: Control
 fn handle_command(
     dsub_controller: Arc<NileDsubController>,
+    classification: &classification::StandClassification,
     command: Control,
 ) -> Result<CommandResponseKind, CommandServerError> {
     const TAG: &'static str = "Command Handler";
     nile_common::info!(TAG, "Got command: {:?}", command);
 
     match command {
-        Control::Safe => safe_system(dsub_controller),
+        Control::Safe => classification.safe_system(),
 
         Control::OpenValve(valve_handle) => {
             set_valve(dsub_controller, valve_handle, ValveState::Open)
@@ -117,27 +150,12 @@ fn handle_command(
             propellants_offset_micros,
         } => fire(
             dsub_controller,
+            classification,
             burn_time_micros,
             ignition_offset_micros,
             propellants_offset_micros,
         ),
     }
-}
-
-/// Safe NILE Stand.
-fn safe_system(
-    dsub_controller: Arc<NileDsubController>,
-) -> Result<CommandResponseKind, CommandServerError> {
-    let res = dsub_controller
-        .override_set(SAFE_STATE)
-        .map_err(|e| CommandServerError::Io(e))?;
-
-    Ok(match res.kind {
-        ResponseKind::Ok => CommandResponseKind::Success,
-        _ => CommandResponseKind::Other(
-            "DSUB Controller response to `OVERRIDE` was not 'Ok'.".to_string(),
-        ),
-    })
 }
 
 /// Set a single valve.
@@ -162,10 +180,17 @@ fn set_valve(
 /// Send a complete fire sequence to the DSUB controller.
 fn fire(
     dsub_controller: Arc<NileDsubController>,
+    classification: &classification::StandClassification,
     burn_time_micros: u64,
     ignition_offset_micros: i64,
     propellants_offset_micros: i64,
 ) -> Result<CommandResponseKind, CommandServerError> {
+    if classification.classify() != Classification::ReadyToFire {
+        return Ok(CommandResponseKind::Other(
+            "Firing precondition not met!".to_string(),
+        ));
+    }
+
     check_time(burn_time_micros)?;
     check_time(ignition_offset_micros.abs() as u64)?;
     check_time(propellants_offset_micros.abs() as u64)?;
@@ -175,12 +200,6 @@ fn fire(
     if state_res.kind != ResponseKind::Ok {
         return Ok(CommandResponseKind::Other(
             "DSUB Controller response was not 'Ok'.".to_string(),
-        ));
-    }
-
-    if !firing_precondition(state_res.state) {
-        return Ok(CommandResponseKind::Other(
-            "Valve state did not meet firing precondition!".to_string(),
         ));
     }
 
@@ -220,18 +239,8 @@ fn fire(
         dsub_valve_command(prop_valve_1, &mut valve_state, ValveState::Closed),
     ];
 
+    classification.set_ignitor_lit();
     dsub_command_action(dsub_controller, &sequence)
-}
-
-/// Check the
-fn firing_precondition(state: dsub::State) -> bool {
-    valve_state(state, FUEL_BACKPRESSURE_VALVE) == ValveState::Open
-        && valve_state(state, OXODIZER_BACKPRESSURE_VALVE) == ValveState::Open
-        && valve_state(state, FUEL_VENT_VALVE) == ValveState::Closed
-        && valve_state(state, OXODIZER_VENT_VALVE) == ValveState::Closed
-        && valve_state(state, FUEL_RUN_VALVE) == ValveState::Closed
-        && valve_state(state, OXODIZER_RUN_VALVE) == ValveState::Closed
-        && valve_state(state, OXODIZER_FILL_VALVE) == ValveState::Closed
 }
 
 /// Create a command to set the given [`PneumaticValve`] to the given [`ValveState`] and mutate the

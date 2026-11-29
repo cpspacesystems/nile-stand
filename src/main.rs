@@ -16,6 +16,7 @@ mod i2c;
 mod info;
 mod pneumatics;
 mod ports;
+mod safety;
 mod sensors;
 mod stand;
 mod stand_config;

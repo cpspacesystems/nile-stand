@@ -2,8 +2,6 @@
 
 // common imports
 use crate::stand_config::{RuntimeConfig, StandConfig};
-#[cfg(not(feature = "sim"))]
-use nile_common::comms::stream::raw::DecHandle;
 use nile_common::comms::{
     commands::server::{CommandServer, SingleClientTcpListener},
     stream::server::StreamServer,
@@ -14,18 +12,19 @@ use std::{
         Arc,
         atomic::{self, AtomicBool},
     },
-    time::Duration,
 };
 
 // real stand imports
 #[cfg(not(feature = "sim"))]
 use crate::{
     command_handling,
-    drivers::dsub::{self, NileDsubController, Response, ResponseKind},
-    i2c, pneumatics, sensors,
+    drivers::dsub::{self, NileDsubController},
+    i2c, pneumatics,
+    safety::{classification, faults, limits},
+    sensors,
 };
 #[cfg(not(feature = "sim"))]
-use std::{fmt::Display, path::Path, sync::RwLock, thread};
+use std::{fmt::Display, path::Path, sync::RwLock};
 
 // simulation imports
 #[cfg(feature = "sim")]
@@ -67,25 +66,49 @@ fn run_stand_real(
     stream_server: &StreamServer,
     command_server: CommandServer<SingleClientTcpListener>,
 ) -> ! {
+    let fault_record = faults::FaultRecord::new();
+
     let i2c = Arc::new(RwLock::new(init_i2c(I2C_BUS)));
     let dsub_controller = match runtime_config.disable_controls {
         true => None,
         false => Some(Arc::new(init_dsub(i2c))),
     };
 
-    let valve_state_handle = pneumatics::declare_state(stream_server);
     let sensors = sensors::init_sensors(config, stream_server);
-    let sample_thread_handles = sensors.spawn_sample_threads(stream_server);
+    let (sampler_handles, sample_consumer) =
+        sensors.spawn_sample_threads(fault_record.clone(), stream_server);
+    let mut limit_check = limits::limit_check_from_config(fault_record.clone(), sample_consumer);
 
-    let command_join_handle =
-        command_handling::spawn_command_handler(command_server, dsub_controller.clone());
+    let classification = dsub_controller
+        .clone()
+        .map(|dsub| init_classification(fault_record.clone(), dsub));
+
+    let command_join_handle = command_handling::spawn_command_handler(
+        command_server,
+        dsub_controller.clone(),
+        classification.clone(),
+    );
+
+    // Some telemetry values we produce manually
+
+    let valve_state_handle = pneumatics::declare_state(stream_server);
+    let class_handles = classification::declare_classification_values(stream_server);
+    let fault_handle = faults::declare_fault_values(stream_server, &fault_record);
 
     // Keep process alive and report valve state:
 
     let signaled_exit = exit_signal_hook();
     while !signaled_exit.load(atomic::Ordering::Relaxed) {
-        thread::sleep(Duration::from_millis(10));
-        update_valve_states(stream_server, dsub_controller.clone(), valve_state_handle);
+        if let Some(ref class) = classification {
+            let state = class.update();
+            pneumatics::update_state(stream_server, valve_state_handle, state);
+            classification::update_values(stream_server, class, class_handles);
+        }
+
+        faults::update_fault_values(stream_server, fault_handle, &fault_record);
+
+        limit_check.recv();
+        limit_check.check_limits();
     }
 
     // Cleanup:
@@ -96,7 +119,7 @@ fn run_stand_real(
     command_join_handle.shutdown();
 
     nile_common::info!(TAG, "Stopping sample threads ...");
-    sample_thread_handles.stop();
+    sampler_handles.stop();
 
     exit(0)
 }
@@ -221,36 +244,21 @@ fn init_dsub(i2c: Arc<RwLock<i2c::Bus>>) -> dsub::NileDsubController {
     }
 }
 
-/// Update the state of the valves, givin a [`StreamServer`], optional [`NileDsubController`], and
-/// the [`DecHandle`] where the valve state was declared.
-///
-/// [`StreamServer`]: StreamServer
-/// [`DecHandle`]: DecHandle
-/// [`NileDsubController`]: NileDsubController
+/// Initialize classification, logging and exiting on errors.
 #[cfg(not(feature = "sim"))]
-fn update_valve_states(
-    stream_server: &StreamServer,
-    dsub_controller: Option<Arc<NileDsubController>>,
-    handle: DecHandle,
-) {
-    if let Some(ref dsub) = dsub_controller {
-        match dsub.state() {
-            Ok(Response {
-                kind: ResponseKind::Ok,
-                state,
-            }) => pneumatics::update_state(stream_server, handle, Some(state)),
+fn init_classification(
+    fault_record: faults::FaultRecord,
+    dsub_controller: Arc<NileDsubController>,
+) -> classification::StandClassification {
+    match classification::StandClassification::new(fault_record, dsub_controller) {
+        Ok(dsub) => {
+            nile_common::info!(TAG, "Initialized stand classification.");
+            dsub
+        }
 
-            Err(e) => {
-                nile_common::error!(TAG, "Failed to query DSUB state: {}", e);
-            }
-
-            Ok(Response { kind, .. }) => {
-                nile_common::error!(
-                    TAG,
-                    "Failed to query DSUB state: Response kind was '{:?}'",
-                    kind
-                );
-            }
+        Err(e) => {
+            nile_common::critical!(TAG, "Could not initialize stand classification: {}", e);
+            exit(1);
         }
     }
 }

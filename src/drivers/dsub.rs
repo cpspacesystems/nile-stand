@@ -193,6 +193,18 @@ impl State {
     }
 }
 
+impl Into<u32> for State {
+    fn into(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for State {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
 impl Serialize for Command {
     fn serialize(&self) -> Vec<u8> {
         // Numbers are defined for serial here to be big endian so this is correct

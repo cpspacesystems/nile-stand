@@ -14,6 +14,64 @@ use std::{collections::HashMap, process::exit};
 
 const TAG: &'static str = "Pneumatics";
 
+pub const FUEL_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S1_A);
+pub const FUEL_VENT_VALVE: PneumaticValve = PneumaticValve::ActiveClosed(solenoids::S2_A);
+pub const FUEL_RUN_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S3_A);
+
+pub const OXODIZER_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S4_A);
+pub const OXODIZER_VENT_VALVE: PneumaticValve = PneumaticValve::ActiveClosed(solenoids::S5_A);
+pub const OXODIZER_RUN_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S6_A);
+pub const OXODIZER_FILL_VALVE: PneumaticValve = PneumaticValve::DoubleAction {
+    close: solenoids::S7_A,
+    open: solenoids::S7_B,
+};
+
+/// Builder for assembling [`dsub::State`]s in a way which is more aware of the working of our
+/// pneumatic valves and how they operate in relation to pins on the DSUB controller.
+///
+/// [`dsub::State`]: dsub::State
+pub struct PneumaticState(dsub::State);
+
+impl PneumaticState {
+    /// Create a [`PneumaticState`] from a [`dsub::State`].
+    ///
+    /// [`PneumaticState`]: PneumaticState
+    /// [`dsub::State`]: dsub::State
+    pub const fn from_dsub(state: dsub::State) -> Self {
+        PneumaticState(state)
+    }
+
+    /// Open the given [`PneumaticValve`] in the state.
+    ///
+    /// [`PneumaticValve`]: PneumaticValve
+    pub const fn open(self, valve: PneumaticValve) -> Self {
+        PneumaticState(match valve {
+            PneumaticValve::ActiveOpen(pin) => self.0.set(pin),
+            PneumaticValve::ActiveClosed(pin) => self.0.clear(pin),
+            PneumaticValve::DoubleAction { close, open } => self.0.clear(close).set(open),
+        })
+    }
+
+    /// Close the given [`PneumaticValve`] in the state.
+    ///
+    /// [`PneumaticValve`]: PneumaticValve
+    pub const fn close(self, valve: PneumaticValve) -> Self {
+        PneumaticState(match valve {
+            PneumaticValve::ActiveOpen(pin) => self.0.clear(pin),
+            PneumaticValve::ActiveClosed(pin) => self.0.set(pin),
+            PneumaticValve::DoubleAction { close, open } => self.0.set(close).clear(open),
+        })
+    }
+
+    /// Build a [`dsub::State`] from this [`PneumaticState`].
+    ///
+    /// [`dsub::State`]: dsub::State
+    /// [`PneumaticState`]:`PneumaticState
+    pub const fn build_dsub(self) -> dsub::State {
+        self.0
+    }
+}
+
 #[allow(unused)]
 mod solenoids {
     use crate::drivers::dsub::Pin;
@@ -43,20 +101,6 @@ mod solenoids {
     pub const S12_A: Pin = Pin(1 << 1);
     pub const S12_B: Pin = Pin(1 << 0);
 }
-
-pub const SAFE_STATE: dsub::State = dsub::State::all_clear();
-
-pub const FUEL_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S1_A);
-pub const FUEL_VENT_VALVE: PneumaticValve = PneumaticValve::ActiveClosed(solenoids::S2_A);
-pub const FUEL_RUN_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S3_A);
-
-pub const OXODIZER_BACKPRESSURE_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S4_A);
-pub const OXODIZER_VENT_VALVE: PneumaticValve = PneumaticValve::ActiveClosed(solenoids::S5_A);
-pub const OXODIZER_RUN_VALVE: PneumaticValve = PneumaticValve::ActiveOpen(solenoids::S6_A);
-pub const OXODIZER_FILL_VALVE: PneumaticValve = PneumaticValve::DoubleAction {
-    close: solenoids::S7_A,
-    open: solenoids::S7_B,
-};
 
 /// A particular pneumatic valve, which may be single or double action, controlled by solenoid
 /// valves on [`dsub::Pin`].
